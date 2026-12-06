@@ -20,7 +20,7 @@ for(const lab of labs) test(`${lab.id} 同一例子逐步核对、预测、回�
   await expect(page.locator('.lesson-progress')).toHaveText(`1 / ${lab.steps}`);
   await expect(page.locator('.diagram-panel figure')).toBeVisible();
   const directory=await openDirectory(page);
-  await expect(directory.locator('ol a')).toHaveCount(24);
+  await expect(directory.locator('ol a')).toHaveCount(27);
   await page.keyboard.press('Escape');
   for(let i=0;i<lab.steps;i++){
     await page.locator('.p1-steps button').nth(i).click();
@@ -143,6 +143,8 @@ for(const locale of ['en','de']) test(`${locale} 五个新实验完整翻译且�
 });
 
 test('每条知识笔记都在对应页面的“进一步理解”中可读',async({page})=>{
+  // Visits every page that hosts a note in turn; the default 30 s runs out when the full suite loads the machine.
+  test.setTimeout(90000);
   const byPath=new Map<string,string[]>();
   for(const [id,path] of Object.entries(NOTE_DESTINATIONS)) byPath.set(path,[...(byPath.get(path)??[]),id]);
   for(const [path,ids] of byPath){

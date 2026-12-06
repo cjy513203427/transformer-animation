@@ -87,10 +87,14 @@ test('导读可回退、播放、暂停并通过链接恢复当前层次', async
   ).toBeVisible();
 });
 
-test('当前学习位置保持可见，展开目录不横向滚动，跳到正文保留分享状态', async ({ page }) => {
+test('当前学习位置保持可见，展开目录不横向滚动，跳到正文保留分享状态', async ({ page }, info) => {
   await page.goto('/moe');
   const toggle = page.getByRole('button', { name: '学习目录', exact: true });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  // The directory starts docked open on wide screens and closed on phones.
+  await expect(toggle).toHaveAttribute(
+    'aria-expanded',
+    info.project.name === 'mobile' ? 'false' : 'true',
+  );
   await expect(page.locator('.course-location')).toContainText('MoE 与专家并行');
   const initialScroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
   const navigation = await openDirectory(page);
