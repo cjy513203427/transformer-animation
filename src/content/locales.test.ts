@@ -52,14 +52,22 @@ const P0_MODULES = {
   notebook: () => import('./notebook'),
 };
 
+/**
+ * After resetModules each test imports every content module and a ~700 kB catalog inside its
+ * own body. Alone that takes well under a second, but the first locale also pays the Vite
+ * transform, which queues behind other files when the whole suite runs in parallel and went
+ * past the 5 s default on a busy machine. The limit covers that queue, not slow assertions.
+ */
+const IMPORT_HEAVY_TIMEOUT = 30_000;
+
 for (const locale of ['en', 'de'] as const)
-  describe(`${locale} pages`, () => {
+  describe(`${locale} pages`, { timeout: IMPORT_HEAVY_TIMEOUT }, () => {
     beforeEach(async () => {
       vi.resetModules();
       const i18n = await import('../i18n');
       const catalog = (await import(`../i18n/catalog/${locale}.json`)).default;
       i18n.setLocale(locale, catalog);
-    });
+    }, IMPORT_HEAVY_TIMEOUT);
 
     it('P1: every preset and step explains with real numbers and no Chinese', async () => {
       const { explain, lessonContext } = await import('./p1/types');
