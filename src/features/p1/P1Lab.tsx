@@ -217,7 +217,12 @@ export default function P1Lab({ topic }: { topic: TopicDefinition }) {
             </label>
             <button
               onClick={() =>
-                edit({ ...state, input: randomValues(state.seed, state.input.length) })
+                edit({
+                  ...state,
+                  input: topic.randomInput
+                    ? topic.randomInput(state.seed)
+                    : randomValues(state.seed, state.input.length),
+                })
               }
             >
               {T('按种子生成输入')}
@@ -248,11 +253,12 @@ export default function P1Lab({ topic }: { topic: TopicDefinition }) {
               ))}
             </div>
             <p className="exp-caption">
-              {Tx(
-                '范围 {#0} 到 {#1}，默认步长 0.25，允许输入小数；二维矩阵按行展平。小范围便于核对，不代表真实模型激活范围。',
-                fmt(low),
-                fmt(high),
-              )}
+              {topic.inputCaption ??
+                Tx(
+                  '范围 {#0} 到 {#1}，默认步长 0.25，允许输入小数；二维矩阵按行展平。小范围便于核对，不代表真实模型激活范围。',
+                  fmt(low),
+                  fmt(high),
+                )}
             </p>
           </details>
           <div className="p1-fields">
@@ -474,6 +480,13 @@ export default function P1Lab({ topic }: { topic: TopicDefinition }) {
         {topic.id === 'ssm' && (
           <p>
             <a href={localePath('/post-transformer#family-rwkv')}>{T('查看架构关系与混合层账本 →')}</a>
+          </p>
+        )}
+        {topic.id === 'scaling' && (
+          <p>
+            <a href={localePath('/model-budget')}>
+              {T('从模型配置逐项数出参数与 FLOPs，再核对 6ND →')}
+            </a>
           </p>
         )}
       </RelatedNotes>

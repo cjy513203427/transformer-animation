@@ -43,6 +43,7 @@ const ROUTES: Record<string, ComponentType | LazyExoticComponent<ComponentType>>
   '/optimizer': lazy(() => import('./features/p1/OptimizerLab')),
   '/context-extension': lazy(() => import('./features/p1/ContextLab')),
   '/model-budget': lazy(() => import('./features/budget/BudgetLab')),
+  '/scaling-law': lazy(() => import('./features/p1/ScalingLab')),
   '/policy-update': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PolicyLab}))),
   '/prompt-engineering': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PromptChainLab}))),
   '/prompt-voting': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PromptVoteLab}))),

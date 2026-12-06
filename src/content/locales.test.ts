@@ -36,6 +36,7 @@ const P1 = [
   'ssm',
   'optimizer',
   'context',
+  'scaling',
 ];
 /** Imported fresh after each locale switch; explicit so the bundler can resolve them. */
 const P0_MODULES = {

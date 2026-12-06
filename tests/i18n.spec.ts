@@ -17,6 +17,7 @@ const ROUTES = [
   '/preference',
   '/optimizer',
   '/context-extension',
+  '/scaling-law',
 ];
 const NEXT = {
   en: /^(Next: .* →|Next step|Next stop →)$/,

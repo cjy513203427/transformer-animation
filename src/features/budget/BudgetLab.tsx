@@ -448,7 +448,8 @@ export default function BudgetLab() {
                 {Tx(
                   'D/N = {#0} 个 token/参数。Chinchilla 的拟合给出约 20 的粗略起点；它来自特定数据与模型族，不是必须遵守的比例，也没有计入部署后的推理成本。',
                   f.tokensPerParameter.toFixed(1),
-                )}
+                )}{' '}
+                <a href={localePath('/scaling-law')}>{T('最优分配怎样算出来：Scaling Law →')}</a>
               </p>
               <p className="budget-explain">
                 {Tx(

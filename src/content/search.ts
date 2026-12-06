@@ -231,7 +231,9 @@ const TOPIC_ALIASES: Record<TopicId, string> = {
     'post-transformer mamba block ssd hybrid jamba rwkv retnet hyena s4 后transformer 混合架构 状态空间 账本',
   training: 'training cross entropy loss backward sgd warmup train.py 交叉熵 反向传播 梯度 参数更新',
   optimizer: 'optimizer sgd adam adamw momentum weight decay l2 优化器 动量 权重衰减 学习率',
-  budget: 'parameters flops 12ld2 6nd scaling law chinchilla gpt-2 llama 参数量 计算量 缩放定律',
+  budget: 'parameters flops 12ld2 6nd gpt-2 llama 参数量 计算量',
+  scaling:
+    'scaling law chinchilla compute-optimal isoflop power law kaplan gopher tokens per parameter 缩放定律 规模定律 幂律 等算力 最优分配 算力预算',
   policy: 'rlhf ppo actor critic rollout advantage kl dpo 策略更新 奖励模型 价值函数 优势 对齐',
   lora: 'lora qlora nf4 adapter low-rank fine-tuning 微调 低秩 适配器 冻结',
   quantization:

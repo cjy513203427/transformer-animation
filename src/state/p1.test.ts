@@ -10,6 +10,7 @@ import memory from '../content/p1/memory';
 import ssm from '../content/p1/ssm';
 import optimizer from '../content/p1/optimizer';
 import context from '../content/p1/context';
+import scaling from '../content/p1/scaling';
 import * as learning from '../content/p1/learning';
 import type { TopicDefinition } from '../content/p1/types';
 const topics: TopicDefinition[] = [
@@ -23,6 +24,7 @@ const topics: TopicDefinition[] = [
   ssm,
   optimizer,
   context,
+  scaling,
   ...Object.values(learning),
 ];
 describe('P1 可分享状态与完整计算', () => {

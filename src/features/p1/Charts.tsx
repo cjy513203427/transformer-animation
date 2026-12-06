@@ -64,6 +64,27 @@ function guideRows(guides: { px: number; label: string }[], left: number, right:
   });
 }
 
+interface Box {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+/** Whether a polyline in pixels passes through a box; each segment is cut to the box's x-range. */
+function crossesBox(points: [number, number][], box: Box) {
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1],
+      [bx, by] = points[i],
+      lo = Math.max(Math.min(ax, bx), box.x0),
+      hi = Math.min(Math.max(ax, bx), box.x1);
+    if (lo > hi) continue;
+    const at = (x: number) => ay + ((x - ax) / (bx - ax)) * (by - ay),
+      [y0, y1] = bx === ax ? [ay, by] : [at(lo), at(hi)];
+    if (Math.max(y0, y1) >= box.y0 && Math.min(y0, y1) <= box.y1) return true;
+  }
+  return false;
+}
+
 const DASH = ['', '7 4', '2 3'];
 function Marker({
   series = 0,
@@ -121,31 +142,87 @@ export function PlotDiagram({ plot }: { plot: Plot }) {
     : [];
   const clip = useId().replace(/:/g, '');
   /**
-   * Point labels go right of their point (left near the right edge), switch sides rather than
-   * run across a vertical guide line, and move below their point if they would overlap an
-   * earlier label.
+   * A horizontal guide's label sits above the right end of its line. Where a curve or point runs
+   * through that spot (a curve flattening onto its floor, say), it moves below the line, then to
+   * the left end.
    */
-  const placed: { x: number; y: number; w: number }[] = [];
+  const curvePixels = plot.curves.map((c) =>
+    c.points.map(([x, y]) => [sx(x), clamp(sy(y), top - 2, bottom + 2)] as [number, number]),
+  );
+  const markerBoxes = plot.points.map((p) => {
+    const x = sx(p.x),
+      y = sy(clamp(p.y, plot.y.min, plot.y.max));
+    return { x0: x - 7, x1: x + 7, y0: y - 7, y1: y + 7 };
+  });
+  const yLabels = yGuides.map((g) => {
+    const y = sy(g.value),
+      w = textWidth(g.label),
+      candidates = [
+        { x: right - 4, y: y - 5, anchor: 'end' as const },
+        { x: right - 4, y: y + 13, anchor: 'end' as const },
+        { x: left + 4, y: y - 5, anchor: 'start' as const },
+        { x: left + 4, y: y + 13, anchor: 'start' as const },
+      ];
+    const free = (c: (typeof candidates)[number]) => {
+      const x0 = c.anchor === 'end' ? c.x - w : c.x,
+        box = { x0: x0 - 2, x1: x0 + w + 2, y0: c.y - 9, y1: c.y + 2 };
+      return (
+        box.y0 >= top - 16 &&
+        box.y1 <= bottom - 1 &&
+        !curvePixels.some((points) => crossesBox(points, box)) &&
+        !markerBoxes.some((m) => m.x0 < box.x1 && box.x0 < m.x1 && m.y0 < box.y1 && box.y0 < m.y1)
+      );
+    };
+    return { label: g.label, line: y, ...(candidates.find(free) ?? candidates[0]) };
+  });
+  /**
+   * Point labels go above and right of their point (left near the right edge). They switch sides,
+   * then move below the point, rather than run across a vertical guide line, a curve, another
+   * point or an earlier label.
+   */
+  const placed: Box[] = [];
   const crossesGuide = (from: number, to: number) =>
     labels.some((g) => g.px > from - 2 && g.px < to + 2);
-  const pointLabels = plot.points.map((p) => {
+  const pointLabels = plot.points.map((p, index) => {
     if (!p.label) return null;
     const x = sx(p.x),
       y = sy(clamp(p.y, plot.y.min, plot.y.max)),
-      w = textWidth(p.label, 12);
-    let end = x > right - 60,
-      lx = end ? x - 9 - w : x + 9;
-    if (crossesGuide(lx, lx + w)) {
-      const other = end ? x + 9 : x - 9 - w;
-      if (other >= left + 2 && other + w <= W - 4 && !crossesGuide(other, other + w)) {
-        end = !end;
-        lx = other;
-      }
-    }
-    let ly = y - 8;
-    if (placed.some((b) => Math.abs(b.y - ly) < 13 && lx < b.x + b.w && lx + w > b.x)) ly = y + 20;
-    placed.push({ x: lx, y: ly, w });
-    return { x: end ? x - 9 : x + 9, y: ly, anchor: end ? ('end' as const) : ('start' as const) };
+      w = textWidth(p.label, 12),
+      near = x > right - 60;
+    // Above on the preferred side, above on the other side, then below in the same order.
+    const candidates = [y - 8, y + 20].flatMap((ly) =>
+      [near, !near].map((end) => ({ end, lx: end ? x - 9 - w : x + 9, ly })),
+    );
+    const box = (c: (typeof candidates)[number]) => ({
+      x0: c.lx,
+      x1: c.lx + w,
+      y0: c.ly - 10,
+      y1: c.ly + 2,
+    });
+    const free = (c: (typeof candidates)[number], avoidCurves: boolean) => {
+      const b = box(c);
+      return (
+        b.x0 >= left + 2 &&
+        b.x1 <= W - 4 &&
+        !crossesGuide(b.x0, b.x1) &&
+        !(avoidCurves && curvePixels.some((points) => crossesBox(points, b))) &&
+        !markerBoxes.some(
+          (m, j) => j !== index && m.x0 < b.x1 && b.x0 < m.x1 && m.y0 < b.y1 && b.y0 < m.y1,
+        ) &&
+        !placed.some((q) => q.x0 < b.x1 && b.x0 < q.x1 && q.y0 < b.y1 + 1 && b.y0 < q.y1 + 1)
+      );
+    };
+    // Where every spot touches a curve, at least keep labels off guides, points and each other.
+    const chosen =
+      candidates.find((c) => free(c, true)) ??
+      candidates.find((c) => free(c, false)) ??
+      candidates[0];
+    placed.push(box(chosen));
+    return {
+      x: chosen.end ? x - 9 : x + 9,
+      y: chosen.ly,
+      anchor: chosen.end ? ('end' as const) : ('start' as const),
+    };
   });
   return (
     <svg
@@ -190,10 +267,10 @@ export function PlotDiagram({ plot }: { plot: Plot }) {
       <text x={right} y={bottom + 33} textAnchor="end" className="p1-svg-small">
         {plot.x.label} →
       </text>
-      {yGuides.map((g) => (
+      {yLabels.map((g) => (
         <g key={`gy${g.label}`}>
-          <line x1={left} x2={right} y1={sy(g.value)} y2={sy(g.value)} className="p1-marker" />
-          <text x={right - 4} y={sy(g.value) - 5} textAnchor="end" className="p1-svg-small">
+          <line x1={left} x2={right} y1={g.line} y2={g.line} className="p1-marker" />
+          <text x={g.x} y={g.y} textAnchor={g.anchor} className="p1-svg-small">
             {g.label}
           </text>
         </g>

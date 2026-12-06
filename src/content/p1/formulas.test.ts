@@ -10,6 +10,7 @@ import memory from './memory';
 import ssm from './ssm';
 import optimizer from './optimizer';
 import context from './context';
+import scaling from './scaling';
 import { explain, inputRange, lessonContext, type TopicDefinition } from './types';
 import { initialLabState } from '../../state/p1';
 import { BOOK_URL } from '../book';
@@ -25,6 +26,7 @@ const topics: TopicDefinition[] = [
   ssm,
   optimizer,
   context,
+  scaling,
 ];
 const BARE_CONTROL_WORD =
   /(^|[^\\a-zA-Z])(sqrt|frac|mathrm|theta|omega|times|cdot|operatorname|sum|ldots|alpha|sigma|epsilon|phi|Delta)(?![a-zA-Z])/;

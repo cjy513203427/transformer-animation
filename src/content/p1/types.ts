@@ -64,7 +64,8 @@ export interface TopicDefinition {
     | 'prompt-vote'
     | 'prompt-search'
     | 'optimizer'
-    | 'context';
+    | 'context'
+    | 'scaling';
   path: string;
   title: string;
   chapter: string;
@@ -81,6 +82,10 @@ export interface TopicDefinition {
   inputRange?: [number, number];
   /** Visible names of the input values, e.g. “d0” or “回答 0”. */
   inputNames?: string[];
+  /** What the input values mean, when the default note about small activations does not apply. */
+  inputCaption?: string;
+  /** Seeded input inside `inputRange`, for inputs that are not small activations around 0. */
+  randomInput?: (seed: number) => number[];
   fields: Field[];
   steps: Lesson[];
   examples: Example[];

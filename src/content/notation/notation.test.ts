@@ -16,6 +16,7 @@ import memory from '../p1/memory';
 import ssm from '../p1/ssm';
 import optimizer from '../p1/optimizer';
 import context from '../p1/context';
+import scaling from '../p1/scaling';
 import { multiheadSymbols } from './multihead';
 import {
   projectionCellSymbols,
@@ -32,7 +33,7 @@ describe('公式的就地符号说明', () => {
     kvSteps,
     moeSteps,
     flashSteps,
-    ...[normalization, ffn, lora, quantization, decoding, preference, memory, ssm, optimizer, context].map(
+    ...[normalization, ffn, lora, quantization, decoding, preference, memory, ssm, optimizer, context, scaling].map(
       (topic) => topic.steps,
     ),
   ];

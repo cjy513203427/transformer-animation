@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AppShell } from '../../components/AppShell';
 import { Rich } from '../../components/Tex';
+import { HISTORY_CHAPTER } from '../../content/history';
 import { GLOSSARY, GROUP_STORY, HOW_TO, PROMPT, ROUNDS, STATIONS } from '../../content/intro';
 import { TOPICS, TOPIC_GROUPS } from '../../content/topics';
 import { softmax } from '../../math/attention';
@@ -8,6 +9,7 @@ import { LOCALE, T } from '../../i18n';
 import { Tx } from '../../i18n/jsx';
 import '../../styles/editorial.css';
 import '../../styles/intro.css';
+import { HistoryTimeline } from './HistoryTimeline';
 
 /** Chinese runs words together; English and German separate them, but not before punctuation. */
 function joinTokens(tokens: string[]): string {
@@ -110,7 +112,7 @@ export default function IntroPage() {
       <article className="intro-page">
         <header className="page-heading intro-heading">
           <div>
-            <div className="eyebrow">{T('导读 · 大约 5 分钟')}</div>
+            <div className="eyebrow">{T('导读 · 大约 7 分钟')}</div>
             <h1>{T('开始之前：大语言模型到底在做什么？')}</h1>
             <p>
               {T(
@@ -182,9 +184,25 @@ export default function IntroPage() {
           </p>
         </section>
 
+        <section className="intro-section" aria-labelledby="intro-history">
+          <h2 id="intro-history">
+            <span>3</span>
+            {T('它是怎么一步步来的')}
+          </h2>
+          <p>
+            {Tx(
+              '从 2014 年注意力进入机器翻译，到 2025 年用强化学习训练推理模型，下面是几次关键的技术转折，每条都链接到能动手核对的实验和原始出处。{#0}还讲了 AlphaGo、OpenAI 的成立与公司治理，这里只保留能在实验里核对的部分。',
+              <a href={HISTORY_CHAPTER} target="_blank" rel="noreferrer">
+                {T('原书第 1 章')}
+              </a>,
+            )}
+          </p>
+          <HistoryTimeline />
+        </section>
+
         <section className="intro-section" aria-labelledby="intro-words">
           <h2 id="intro-words">
-            <span>3</span>
+            <span>4</span>
             {T('看懂实验，只需要这几个词')}
           </h2>
           <p>
@@ -210,7 +228,7 @@ export default function IntroPage() {
 
         <section className="intro-section" aria-labelledby="intro-how">
           <h2 id="intro-how">
-            <span>4</span>
+            <span>5</span>
             {T('这些实验怎么用')}
           </h2>
           <p>
@@ -232,7 +250,7 @@ export default function IntroPage() {
 
         <section className="intro-section" aria-labelledby="intro-start">
           <h2 id="intro-start">
-            <span>5</span>
+            <span>6</span>
             {T('从哪里开始？')}
           </h2>
           <p>
