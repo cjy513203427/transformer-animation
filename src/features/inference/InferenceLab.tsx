@@ -12,10 +12,12 @@ import {
   invalidatedByEdit,
   invalidatedByWindowSlide,
   MAX_DECODE_STEPS,
+  paddedBatch,
   TOY_MODEL,
   trainingWithEditedInput,
 } from '../../math/inference';
 import {
+  BATCH_PROMPTS,
   INFERENCE_STEP_COUNT,
   initialInferenceState,
   moveInferenceStep,
@@ -31,6 +33,7 @@ import {
   CompareWidget,
   DecodeWidget,
   InvalidationWidget,
+  PaddingWidget,
   PrefillWidget,
   TrainingWidget,
 } from './InferenceWidgets';
@@ -78,6 +81,7 @@ export default function InferenceLab() {
         : invalidatedByWindowSlide(TOY_MODEL, cachedIds),
     [cachedIds, mode, pos, token],
   );
+  const padding = useMemo(() => paddedBatch(TOY_MODEL, BATCH_PROMPTS, state.pad), [state.pad]);
   const training = useMemo(() => {
     const { pos: editPos, token: editToken, applied } = state.train;
     return {
@@ -212,6 +216,7 @@ export default function InferenceLab() {
         setRevealed(true);
       }}
     />,
+    <PaddingWidget key="padding" state={state} onChange={edit} rows={padding} />,
   ][state.step];
 
   return (
@@ -227,7 +232,7 @@ export default function InferenceLab() {
           <h1>{Tx('训练、生成与缓存：哪些结果{#0}', <span>{T('可以复用')}</span>)}</h1>
           <p>
             {T(
-              '训练时整句话都已知，模型可以一次算出所有位置；真正生成时，却只能一个词一个词地往外出。这一页用一个两层的小模型把两种情况放在一起看：先用 Prefill 读入提示，再一步一个 Decode，最后看看 KV 缓存怎样省掉重复的计算。',
+              '训练时整句话都已知，模型可以一次算出所有位置；真正生成时，却只能一个词一个词地往外出。这一页用一个两层的小模型把两种情况放在一起看：先用 Prefill 读入提示，再一步一个 Decode，看看 KV 缓存怎样省掉重复的计算；最后把长短不同的提示放进同一批，看补齐用的 PAD 怎样处理才不会改变结果。',
             )}
           </p>
         </div>
@@ -282,6 +287,7 @@ export default function InferenceLab() {
               decodeSteps={state.decode.steps}
               training={training}
               invalidation={{ mode, ids: cachedIds, flags, revealed }}
+              padding={padding}
             />
             {DECODE_SCENES.has(state.step) && (
               <button
@@ -412,7 +418,7 @@ export default function InferenceLab() {
           <h2>{T('不看图，讲清楚训练、Prefill、Decode 各算什么。')}</h2>
           <p>
             {T(
-              '再解释：训练为什么能一次算所有位置，又不会偷看答案？缓存里存什么，为什么不存 Q？改动一个提示 token 之后，哪些缓存要重算？',
+              '再解释：训练为什么能一次算所有位置，又不会偷看答案？缓存里存什么，为什么不存 Q？改动一个提示 token 之后，哪些缓存要重算？把长短不同的提示放进一批时，PAD 要怎样处理？',
             )}
           </p>
         </div>
@@ -429,7 +435,7 @@ export default function InferenceLab() {
         {recallOpen && (
           <p className="recall-answer">
             {T(
-              '训练时整条序列已知，把它错开一位当作目标；因果 Mask 保证第 t 行只读 x0…xt，所以一次前向就得到所有位置的预测和 loss。推理时下一个输入要等这一步的输出，只能一步一个。Prefill 并行处理提示，把每层每个位置的 K、V 写进缓存；之后每次 Decode 只为新 token 算 Q、K、V，把 K、V 追加进缓存，用新 Q 读全部历史。旧 Q 的输出早已算完，所以不存 Q。缓存与重算的结果相同，省掉的是重复的投影与打分。改动第 j 个 token，第 1 层只有位置 j 失效，更高层从 j 起都要重算；位置编号整体平移时，旧条目都不能直接复用。',
+              '训练时整条序列已知，把它错开一位当作目标；因果 Mask 保证第 t 行只读 x0…xt，所以一次前向就得到所有位置的预测和 loss。推理时下一个输入要等这一步的输出，只能一步一个。Prefill 并行处理提示，把每层每个位置的 K、V 写进缓存；之后每次 Decode 只为新 token 算 Q、K、V，把 K、V 追加进缓存，用新 Q 读全部历史。旧 Q 的输出早已算完，所以不存 Q。缓存与重算的结果相同，省掉的是重复的投影与打分。改动第 j 个 token，第 1 层只有位置 j 失效，更高层从 j 起都要重算；位置编号整体平移时，旧条目都不能直接复用。批量推理时短的提示用 PAD 补齐：PAD 所在的 Key 在 Softmax 前设为 −∞，位置编号从真实 token 起算，下一个词从每行最后一个真实 token 读；左侧补齐让这一格总在最后一列。',
             )}
           </p>
         )}
@@ -453,6 +459,16 @@ export default function InferenceLab() {
               <a href={localePath('/kv-architectures')}>{T('KV 架构对照')}</a>,
             )}
           </p>
+          <p>
+            {T(
+              'Padding 一步：批里是提示 a b c 与 e e。PAD 不在词表里，它的嵌入取零向量（教学设定）；真实模型里 PAD 的向量可以是任何值，只能靠 Mask 排除。同一批的各行互不读取，所以逐行计算；每个真实 token 的最终隐藏状态与单独计算比较，容差 1e-12。“位置按格子序号”是常见的错误设置，用来对照。',
+            )}
+          </p>
+          <p>
+            {T(
+              '与原书的对照：中文版 16.5 用右侧补齐，并在最后一个真实位置读下一个词；英文版 16.5 改用左侧补齐，让每一行的最后一列都是真实 token。两种做法在本页都能核对。中文版的例子写两句分别有 15 个和 6 个 token，却只补了 5 个 <pad>，按这两个数应补 9 个；本页以实际计算的格子为准。',
+            )}
+          </p>
           <strong className="exp-notes-title">{T('常见误区')}</strong>
           <ul>
             {inferenceMyths.map((myth) => (
@@ -470,7 +486,11 @@ export default function InferenceLab() {
               </li>
             ))}
           </ul>
-          <p className="subtle">{T('来源核对日期：2026-11-07。图形与说明为本项目编写。')}</p>
+          <p className="subtle">
+            {T(
+              '来源核对日期：2026-11-07；Padding 一步 2026-12-08（原书中英文版第 16.5 节、Hugging Face LLM 教程）。图形与说明为本项目编写。',
+            )}
+          </p>
         </div>
       </details>
     </AppShell>

@@ -53,7 +53,7 @@ const TOPIC_DEFINITIONS: Omit<Topic, 'number'>[] = [
     group: 'foundation',
     href: '/attention',
     title: T('跟图理解 Attention'),
-    subtitle: T('单头、多头，逐步核对'),
+    subtitle: T('单头、多头与交叉注意力'),
   },
   {
     id: 'linear',
@@ -96,7 +96,7 @@ const TOPIC_DEFINITIONS: Omit<Topic, 'number'>[] = [
     group: 'generation',
     href: '/inference-cache',
     title: T('训练、生成与缓存'),
-    subtitle: T('Prefill、Decode 与 KV 缓存'),
+    subtitle: T('Prefill、Decode、KV 缓存与批量'),
   },
   {
     id: 'decoding',

@@ -7,16 +7,19 @@ import {
 import { Tex } from '../../components/Tex';
 import { formatNumber as fmt } from '../../math/attention';
 import {
+  greedyToken,
   MAX_DECODE_STEPS,
   NUM_LAYERS,
   TOY_MODEL,
   trainingRows,
   trainingWithEditedInput,
   VOCAB,
+  type BatchRowResult,
   type Generation,
+  type Slot,
 } from '../../math/inference';
-import { PROMPT, TRAIN_SEQUENCE, type InferenceState } from '../../state/inference';
-import { T } from '../../i18n';
+import { BATCH_PROMPTS, PROMPT, TRAIN_SEQUENCE, type InferenceState } from '../../state/inference';
+import { LOCALE, T } from '../../i18n';
 import { Tx } from '../../i18n/jsx';
 
 const name = (id: number) => VOCAB[id];
@@ -653,6 +656,255 @@ export function InvalidationWidget({
             </>
           )}
         </p>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 7 Padding 与批量
+
+const PAD_TOLERANCE = 1e-12;
+const slotName = (slot: Slot) => (slot === null ? 'PAD' : name(slot));
+const maxDiff = (a: number[], b: number[]) =>
+  Math.max(0, ...a.map((value, i) => Math.abs(value - b[i])));
+
+function SlotRow({
+  slots,
+  positions,
+  label,
+  readAt,
+}: {
+  slots: Slot[];
+  positions: number[];
+  label: string;
+  readAt: number;
+}) {
+  return (
+    <div className="exp-tokens" role="group" aria-label={label}>
+      <span className="exp-tokens-label">{label}</span>
+      {slots.map((slot, i) => (
+        <span
+          key={i}
+          className={`exp-chip ${slot === null ? 'exp-chip-pad' : ''} ${readAt === i ? 'exp-chip-on' : ''}`}
+        >
+          <small>pos {positions[i]}</small>
+          {slotName(slot)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+type Match = 'same' | 'differ';
+const MATCH_OPTIONS: { value: Match; label: string }[] = [
+  { value: 'same', label: T('和单独计算完全一样') },
+  { value: 'differ', label: T('会和单独计算不同') },
+];
+
+export function PaddingWidget({ state, onChange, rows }: WidgetProps & { rows: BatchRowResult[] }) {
+  const [choice, setChoice] = useState<Match | null>(null);
+  const [checked, setChecked] = useState(false);
+  const { side, maskPad, positions } = state.pad;
+  const set = (patch: Partial<InferenceState['pad']>) => {
+    setChoice(null);
+    setChecked(false);
+    onChange({ ...state, pad: { ...state.pad, ...patch } });
+  };
+  const [a, b] = rows;
+  const worstA = Math.max(...a.realDiffs);
+  const worstB = Math.max(...b.realDiffs);
+  const same = worstB <= PAD_TOLERANCE;
+  const lastColumn = b.batch.slots.length - 1;
+  const pads = b.batch.slots.filter((slot) => slot === null).length;
+  const aloneText = BATCH_PROMPTS[1].map(name).join(' ');
+  const reasons =
+    side === 'right'
+      ? [
+          T(
+            'PAD 在真实 token 的右边，本来就被因果 Mask 挡住；屏蔽与否、位置怎样计，都碰不到真实 token。',
+          ),
+        ]
+      : [
+          !maskPad && T('PAD 在左边，因果 Mask 挡不住它：真实 token 读到了 PAD 的 K、V。'),
+          positions === 'slot' &&
+            T('位置按格子序号计，真实 token 的位置整体后移了 {#0} 格。', pads),
+          maskPad &&
+            positions === 'real' &&
+            T('PAD 被屏蔽，位置也从真实 token 起算，所以批里的结果与单独计算相同。'),
+        ].filter((reason): reason is string => Boolean(reason));
+  const reads = [
+    {
+      label: T('单独计算 {#0}（最后一个位置）', aloneText),
+      slot: BATCH_PROMPTS[1][BATCH_PROMPTS[1].length - 1] as Slot,
+      probs: b.aloneNext,
+      diff: null,
+    },
+    {
+      label: T('批里最后一个真实 token（格 {#0}）', b.lastReal),
+      slot: b.batch.slots[b.lastReal],
+      probs: b.atLastReal,
+      diff: maxDiff(b.atLastReal, b.aloneNext),
+    },
+    {
+      label: T('logits[:, -1]（格 {#0}）', lastColumn),
+      slot: b.batch.slots[lastColumn],
+      probs: b.atLastColumn,
+      diff: maxDiff(b.atLastColumn, b.aloneNext),
+    },
+  ];
+
+  return (
+    <div className="exp-widget">
+      <Segment
+        label={T('补齐方向')}
+        options={['right', 'left'] as const}
+        value={side}
+        onSelect={(value) => set({ side: value })}
+        render={(option) =>
+          option === 'right' ? T('右侧（原书 16.5）') : T('左侧（批量生成常用）')
+        }
+      />
+      <Segment
+        label={T('屏蔽 PAD')}
+        options={['on', 'off'] as const}
+        value={maskPad ? 'on' : 'off'}
+        onSelect={(value) => set({ maskPad: value === 'on' })}
+        render={(option) => (option === 'on' ? T('屏蔽') : T('不屏蔽'))}
+      />
+      <Segment
+        label={T('位置编号')}
+        options={['real', 'slot'] as const}
+        value={positions}
+        onSelect={(value) => set({ positions: value })}
+        render={(option) => (option === 'real' ? T('从真实 token 起算') : T('按格子序号'))}
+      />
+      <div className="exp-stack">
+        {rows.map((row, r) => (
+          <SlotRow
+            key={r}
+            slots={row.batch.slots}
+            positions={row.batch.positions}
+            label={r === 0 ? T('序列 A') : T('序列 B')}
+            readAt={row.lastReal}
+          />
+        ))}
+        <p className="exp-caption">
+          {T(
+            '格子上方的小字是位置编号；带下划线的格是每行最后一个真实 token，下一个词应该从这里读。PAD 不在词表里，它的嵌入取零向量（教学设定）。',
+          )}
+        </p>
+      </div>
+      <SharedPrediction
+        question={T(
+          '当前设置下，序列 B 的两个 e 在批里算出的结果，会和单独计算 {#0} 时一样吗？',
+          aloneText,
+        )}
+        options={MATCH_OPTIONS}
+        choice={choice}
+        onChoose={(value) => {
+          setChoice(value);
+          setChecked(false);
+        }}
+      />
+      <div className="exp-actions">
+        <button className="button primary" disabled={checked} onClick={() => setChecked(true)}>
+          {T('批量计算并核对 →')}
+        </button>
+      </div>
+      {checked && (
+        <>
+          <div className="exp-table-wrap">
+            <table className="exp-table" aria-label={T('序列 B：批量与单独计算逐格对照')}>
+              <thead>
+                <tr>
+                  <th>{T('格')}</th>
+                  <th>token</th>
+                  <th>{T('批里的位置')}</th>
+                  <th>{T('单独计算的位置')}</th>
+                  <th>{T('最终隐藏状态最大差')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {b.batch.slots.map((slot, i) => {
+                  const t = b.realSlots.indexOf(i);
+                  return (
+                    <tr
+                      key={i}
+                      className={
+                        slot === null
+                          ? 'lesson-muted-row'
+                          : b.realDiffs[t] > PAD_TOLERANCE
+                            ? 'exp-changed'
+                            : undefined
+                      }
+                    >
+                      <th scope="row">{i}</th>
+                      <td>{slotName(slot)}</td>
+                      <td>{b.batch.positions[i]}</td>
+                      <td>{slot === null ? '—' : t}</td>
+                      <td>
+                        {slot === null ? T('PAD 行：算了，但没人使用') : diffText(b.realDiffs[t])}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="exp-table-wrap">
+            <table className="exp-table" aria-label={T('下一个词从哪一格读')}>
+              <thead>
+                <tr>
+                  <th>{T('读取方式')}</th>
+                  <th>{T('这一格')}</th>
+                  <th>{T('选出')}</th>
+                  <th>{T('分布与单独计算的最大差')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reads.map((read) => {
+                  const pick = greedyToken(read.probs);
+                  const wrong = read.diff !== null && read.diff > PAD_TOLERANCE;
+                  return (
+                    <tr key={read.label} className={wrong ? 'exp-changed' : undefined}>
+                      <th scope="row">{read.label}</th>
+                      <td>{slotName(read.slot)}</td>
+                      <td>{T('{#0}（{#1}）', name(pick), pct(read.probs[pick]))}</td>
+                      <td>{read.diff === null ? '—' : diffText(read.diff)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="exp-verdict ok" role="status">
+            {Tx(
+              '序列 B 的真实 token 与单独计算的最大差为 {#0}；序列 A 没有 PAD，最大差为 {#1}（同一批的序列互不读取）。{#2}',
+              diffText(worstB),
+              diffText(worstA),
+              reasons.join(LOCALE === 'zh' ? '' : ' '),
+            )}
+            <SharedResult
+              label={choice && MATCH_OPTIONS.find((option) => option.value === choice)!.label}
+              holds={choice === (same ? 'same' : 'differ')}
+            />
+          </p>
+          {b.batch.emptyRows.length > 0 && (
+            <p className="exp-caption">
+              {T(
+                '格 {#0} 是 PAD，屏蔽后它没有任何能读的 Key：这一行的权重全为 0（本页约定），不会出现 NaN，这一行的结果也没人使用。',
+                list(b.batch.emptyRows),
+              )}
+            </p>
+          )}
+          {side === 'right' && (
+            <p className="exp-caption">
+              {T(
+                '右侧补齐时最后一列是 PAD：统一读 logits[:, -1] 读到的是 PAD 那一行。要么按每行的长度去读最后一个真实 token（原书中文版 16.5 的做法），要么改用左侧补齐，让每一行的最后一列都是真实 token。',
+              )}
+            </p>
+          )}
+        </>
       )}
     </div>
   );

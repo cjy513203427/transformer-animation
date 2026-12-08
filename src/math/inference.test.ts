@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { attention, matmul } from './attention';
+import { sinusoidalPE } from './position';
 import {
   cacheFromForward,
   cachedStepWork,
@@ -8,11 +9,17 @@ import {
   entryChanged,
   forwardFull,
   fullPassWork,
+  forwardPadded,
   generate,
+  greedyToken,
   invalidatedByEdit,
   invalidatedByWindowSlide,
   MAX_DECODE_STEPS,
   NUM_LAYERS,
+  PAD_EMBED,
+  paddedBatch,
+  padRow,
+  positionIds,
   TOY_MODEL,
   trainingRows,
   trainingWithEditedInput,
@@ -166,5 +173,119 @@ describe('缓存何时失效', () => {
       expect(changed[0][0]).toBeNull();
       expect(changed[0].slice(1).every(Boolean)).toBe(true);
     }
+  });
+});
+
+describe('Padding 与批量推理', () => {
+  const A = [0, 1, 2];
+  /** Every 2-token prompt, padded next to the 3-token prompt A. */
+  const SHORT = PROMPTS.filter((_, n) => n % V === 0).map(([a, b]) => [a, b]);
+
+  it('补齐与位置编号的规则', () => {
+    expect(padRow([4, 4], 4, 'left')).toEqual([null, null, 4, 4]);
+    expect(padRow([4, 4], 4, 'right')).toEqual([4, 4, null, null]);
+    expect(positionIds([null, null, 4, 4], 'real')).toEqual([0, 0, 0, 1]);
+    expect(positionIds([null, null, 4, 4], 'slot')).toEqual([0, 1, 2, 3]);
+    expect(positionIds([4, 4, null], 'real')).toEqual([0, 1, 0]);
+    expect(() => padRow([0, 1, 2], 2, 'left')).toThrow();
+  });
+
+  it('第 1 层与独立参考实现一致：因果 Mask 与 PAD Mask 一起在 Softmax 之前生效', () => {
+    for (const maskPad of [true, false]) {
+      const slots = padRow([4, 4], 3, 'left');
+      const run = forwardPadded(TOY_MODEL, slots, { maskPad, positions: 'real' });
+      const x = slots.map((slot, i) => {
+        const pe = sinusoidalPE(run.positions[i], 2);
+        return (slot === null ? PAD_EMBED : TOY_MODEL.embed[slot]).map((v, d) => v + pe[d]);
+      });
+      const { wq, wk, wv } = TOY_MODEL.layers[0];
+      const keyMask = slots.map((slot) => !(maskPad && slot === null));
+      const reference = attention(matmul(x, wq), matmul(x, wk), matmul(x, wv), true, true, keyMask);
+      run.layers[0].weights.forEach((row, i) =>
+        row.forEach((w, j) => expect(w).toBeCloseTo(reference.probabilities[i][j], 12)),
+      );
+    }
+  });
+
+  it('左侧补齐、屏蔽 PAD、位置从真实 token 起算：每个真实 token 与单独计算一致', () => {
+    for (const B of SHORT) {
+      const rows = paddedBatch(TOY_MODEL, [A, B], {
+        side: 'left',
+        maskPad: true,
+        positions: 'real',
+      });
+      for (const row of rows) {
+        row.realDiffs.forEach((diff) => expect(diff).toBeLessThanOrEqual(TOL));
+        // The last column is a real token, so logits[:, -1] is the right row to read.
+        expect(row.lastReal).toBe(2);
+        row.atLastColumn.forEach((p, k) => expect(p).toBeCloseTo(row.aloneNext[k], 12));
+      }
+    }
+  });
+
+  it('右侧补齐：因果 Mask 已挡住右边的 PAD，真实 token 不受屏蔽与位置模式影响；但最后一列是 PAD', () => {
+    for (const B of SHORT)
+      for (const maskPad of [true, false])
+        for (const positions of ['real', 'slot'] as const) {
+          const [, row] = paddedBatch(TOY_MODEL, [A, B], { side: 'right', maskPad, positions });
+          row.realDiffs.forEach((diff) => expect(diff).toBeLessThanOrEqual(TOL));
+          expect(row.lastReal).toBe(1);
+          expect(row.batch.slots[2]).toBeNull();
+          row.atLastReal.forEach((p, k) => expect(p).toBeCloseTo(row.aloneNext[k], 12));
+        }
+  });
+
+  it('左侧补齐但不屏蔽 PAD，或位置按格子序号：真实 token 的结果改变', () => {
+    for (const B of SHORT) {
+      const unmasked = paddedBatch(TOY_MODEL, [A, B], {
+        side: 'left',
+        maskPad: false,
+        positions: 'real',
+      })[1];
+      const shifted = paddedBatch(TOY_MODEL, [A, B], {
+        side: 'left',
+        maskPad: true,
+        positions: 'slot',
+      })[1];
+      expect(Math.max(...unmasked.realDiffs)).toBeGreaterThan(1e-3);
+      expect(Math.max(...shifted.realDiffs)).toBeGreaterThan(1e-3);
+    }
+  });
+
+  it('同一批里的序列互不读取：没有 PAD 的 A 在任何设置下都与单独计算一致', () => {
+    for (const side of ['left', 'right'] as const)
+      for (const maskPad of [true, false])
+        for (const positions of ['real', 'slot'] as const) {
+          const [a] = paddedBatch(TOY_MODEL, [A, [4, 4]], { side, maskPad, positions });
+          a.realDiffs.forEach((diff) => expect(diff).toBe(0));
+        }
+  });
+
+  it('屏蔽后没有可读 Key 的 PAD 行：权重全为 0、无 NaN，这一层不改变它', () => {
+    const run = forwardPadded(TOY_MODEL, [null, 4, 4], { maskPad: true, positions: 'real' });
+    expect(run.emptyRows).toEqual([0]);
+    for (const layer of run.layers) {
+      expect(layer.weights[0]).toEqual([0, 0, 0]);
+      expect(layer.output[0]).toEqual(layer.input[0]);
+      layer.weights.flat().forEach((w) => expect(Number.isNaN(w)).toBe(false));
+    }
+    // An unmasked PAD key with score near 0 still gets weight: e^0 = 1, only −∞ gives 0.
+    const open = forwardPadded(TOY_MODEL, [null, 4, 4], { maskPad: false, positions: 'real' });
+    expect(open.emptyRows).toEqual([]);
+    expect(open.layers[0].weights[2][0]).toBeGreaterThan(0);
+  });
+
+  it('默认例子 B = e e：错误设置下选出的 token 与单独计算不同', () => {
+    const pick = (opts: Parameters<typeof paddedBatch>[2], column: 'last' | 'real') => {
+      const [, row] = paddedBatch(TOY_MODEL, [A, [4, 4]], opts);
+      return greedyToken(column === 'last' ? row.atLastColumn : row.atLastReal);
+    };
+    const alone = greedyToken(forwardFull(TOY_MODEL, [4, 4]).probs[1]);
+    expect(VOCAB[alone]).toBe('f');
+    expect(pick({ side: 'left', maskPad: true, positions: 'real' }, 'last')).toBe(alone);
+    expect(pick({ side: 'left', maskPad: false, positions: 'real' }, 'last')).not.toBe(alone);
+    expect(pick({ side: 'left', maskPad: true, positions: 'slot' }, 'last')).not.toBe(alone);
+    expect(pick({ side: 'right', maskPad: true, positions: 'real' }, 'real')).toBe(alone);
+    expect(pick({ side: 'right', maskPad: true, positions: 'real' }, 'last')).not.toBe(alone);
   });
 });

@@ -23,7 +23,7 @@ const NEXT = {
   en: /^(Next: .* →|Next step|Next stop →)$/,
   de: /^(Weiter: .* →|Nächster Schritt|Nächste Station →)$/,
 };
-/** The Attention page splits its steps over four levels behind a learning-mode choice. */
+/** The Attention page splits its steps over five levels behind a learning-mode choice. */
 const ATTENTION = {
   en: {
     guided: 'Guided walkthrough',
@@ -34,6 +34,7 @@ const ATTENTION = {
       'Attention taken apart',
       'Check it yourself',
       'Multi-head attention',
+      'Cross-attention',
     ],
   },
   de: {
@@ -45,6 +46,7 @@ const ATTENTION = {
       'Attention zerlegt',
       'Selbst nachrechnen',
       'Multi-Head-Attention',
+      'Cross-Attention',
     ],
   },
 };

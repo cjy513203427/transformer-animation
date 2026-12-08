@@ -60,6 +60,8 @@ test('第 18–20 章联动 PyTorch 代码随步骤高亮更新', async ({ page 
   await expect(infCode.locator('summary')).toContainText('高亮第 1–2 行');
   await page.locator('.inf-steps button').nth(3).click();
   await expect(infCode.locator('summary')).toContainText('高亮第 13–15 行');
+  await page.locator('.inf-steps button').nth(6).click();
+  await expect(infCode.locator('summary')).toContainText('高亮第 18–21 行');
   expect(errors).toEqual([]);
 });
 

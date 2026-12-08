@@ -134,10 +134,17 @@ export interface FullForward {
   work: Workload;
 }
 
-/** Causal forward pass over a whole sequence: what training and Prefill do, and the no-cache baseline. */
-export function forwardFull(model: ToyModel, ids: number[]): FullForward {
-  let x = embedTokens(model, ids);
-  const work = zeroWork();
+/**
+ * Every layer of the toy model over the rows of `x`. Query i scores only the keys j with
+ * `canRead(i, j)`; the others stay −∞, and a row with no readable key gets all-zero weights.
+ */
+function runLayers(
+  model: ToyModel,
+  x0: Matrix,
+  canRead: (i: number, j: number) => boolean,
+  work: Workload,
+): { layers: LayerTrace[]; hidden: Matrix } {
+  let x = x0;
   const root = Math.sqrt(D_MODEL);
   const layers: LayerTrace[] = [];
   for (const { wq, wk, wv } of model.layers) {
@@ -149,7 +156,8 @@ export function forwardFull(model: ToyModel, ids: number[]): FullForward {
     const weights: Matrix = [];
     for (let i = 0; i < x.length; i++) {
       const row: number[] = x.map(() => -Infinity);
-      for (let j = 0; j <= i; j++) {
+      for (let j = 0; j < x.length; j++) {
+        if (!canRead(i, j)) continue;
         row[j] = dot(q[i], k[j]) / root;
         work.scorePairs += 1;
       }
@@ -161,14 +169,145 @@ export function forwardFull(model: ToyModel, ids: number[]): FullForward {
     layers.push({ input: x, q, k, v, scores, weights, context, output });
     x = output;
   }
-  const heads = x.map((h) => nextTokenProbs(model, h));
+  return { layers, hidden: x };
+}
+
+/** Causal forward pass over a whole sequence: what training and Prefill do, and the no-cache baseline. */
+export function forwardFull(model: ToyModel, ids: number[]): FullForward {
+  const work = zeroWork();
+  const { layers, hidden } = runLayers(model, embedTokens(model, ids), (i, j) => j <= i, work);
+  const heads = hidden.map((h) => nextTokenProbs(model, h));
   return {
     layers,
-    hidden: x,
+    hidden,
     logits: heads.map((h) => h.logits),
     probs: heads.map((h) => h.probs),
     work,
   };
+}
+
+// ---------------------------------------------------------------- padding and batches
+
+/**
+ * PAD is not in the vocabulary. Its embedding is a fixed teaching vector; a real model's PAD row
+ * can hold any value, which is why only a mask, not the vector, keeps it out of the context.
+ */
+export const PAD_EMBED = [0, 0];
+/** One slot of a padded row: a token id, or null for PAD. */
+export type Slot = number | null;
+export type PadSide = 'left' | 'right';
+/** real: count positions from the first real token; slot: use the column index as the position. */
+export type PositionMode = 'real' | 'slot';
+export interface PaddingOptions {
+  side: PadSide;
+  /** Exclude PAD keys before Softmax (the padding mask), on top of the causal mask. */
+  maskPad: boolean;
+  positions: PositionMode;
+}
+
+export function padRow(ids: number[], length: number, side: PadSide): Slot[] {
+  checkIds(ids);
+  if (!Number.isInteger(length) || length < ids.length)
+    throw new Error('补齐长度不能小于序列长度。');
+  const pads: Slot[] = Array.from({ length: length - ids.length }, () => null);
+  return side === 'left' ? [...pads, ...ids] : [...ids, ...pads];
+}
+
+/** Position ids of a padded row. Under `real`, PAD slots get 0: a masked PAD never reaches a real token. */
+export function positionIds(slots: Slot[], mode: PositionMode): number[] {
+  let seen = 0;
+  return slots.map((slot, i) => {
+    if (mode === 'slot') return i;
+    if (slot === null) return 0;
+    return seen++;
+  });
+}
+
+export interface PaddedForward {
+  slots: Slot[];
+  positions: number[];
+  /** readable[i][j]: query slot i may read key slot j (causal, and PAD keys removed if masked). */
+  readable: boolean[][];
+  layers: LayerTrace[];
+  hidden: Matrix;
+  probs: Matrix;
+  /** Query slots with no readable key. Their weights are all 0, so the layer adds nothing. */
+  emptyRows: number[];
+}
+
+/** One row of a padded batch. Rows of a batch never read each other, so each is computed alone. */
+export function forwardPadded(
+  model: ToyModel,
+  slots: Slot[],
+  options: Pick<PaddingOptions, 'maskPad' | 'positions'>,
+): PaddedForward {
+  if (!slots.length) throw new Error('序列不能为空。');
+  checkIds(slots.filter((slot): slot is number => slot !== null));
+  const positions = positionIds(slots, options.positions);
+  const x = slots.map((slot, i) => {
+    const pe = sinusoidalPE(positions[i], D_MODEL);
+    return (slot === null ? PAD_EMBED : model.embed[slot]).map((value, d) => value + pe[d]);
+  });
+  const readable = slots.map((_, i) =>
+    slots.map((slot, j) => j <= i && !(options.maskPad && slot === null)),
+  );
+  const { layers, hidden } = runLayers(model, x, (i, j) => readable[i][j], zeroWork());
+  return {
+    slots,
+    positions,
+    readable,
+    layers,
+    hidden,
+    probs: hidden.map((h) => nextTokenProbs(model, h).probs),
+    emptyRows: readable.flatMap((row, i) => (row.some(Boolean) ? [] : [i])),
+  };
+}
+
+const maxAbsDiff = (a: number[], b: number[]) =>
+  Math.max(0, ...a.map((value, i) => Math.abs(value - b[i])));
+
+export interface BatchRowResult {
+  prompt: number[];
+  batch: PaddedForward;
+  /** The same prompt computed on its own, without padding. */
+  alone: FullForward;
+  /** Slot of each real token, in order. */
+  realSlots: number[];
+  /** Largest |h_batch − h_alone| of each real token's final hidden state. */
+  realDiffs: number[];
+  /** Slot of the last real token. */
+  lastReal: number;
+  /** Next-token distributions: read at the last real slot, read at the last column, and alone. */
+  atLastReal: number[];
+  atLastColumn: number[];
+  aloneNext: number[];
+}
+
+/** Pads every prompt to the longest one and compares each row with the same prompt computed alone. */
+export function paddedBatch(
+  model: ToyModel,
+  prompts: number[][],
+  options: PaddingOptions,
+): BatchRowResult[] {
+  if (!prompts.length) throw new Error('批里至少要有一条序列。');
+  const length = Math.max(...prompts.map((p) => p.length));
+  return prompts.map((prompt) => {
+    const batch = forwardPadded(model, padRow(prompt, length, options.side), options);
+    const alone = forwardFull(model, prompt);
+    const realSlots = batch.slots.flatMap((slot, i) => (slot === null ? [] : [i]));
+    const lastReal = realSlots[realSlots.length - 1];
+    return {
+      prompt,
+      batch,
+      alone,
+      realSlots,
+      realDiffs: realSlots.map((slot, t) => maxAbsDiff(batch.hidden[slot], alone.hidden[t])),
+      lastReal,
+      atLastReal: batch.probs[lastReal],
+      atLastColumn: batch.probs[length - 1],
+      aloneNext: alone.probs[prompt.length - 1],
+    };
+  });
 }
 
 /** Cached keys and values: `k[layer][position]` and `v[layer][position]`. */

@@ -6,6 +6,7 @@ import { inferenceSteps } from '../inference';
 import { kvSteps } from '../kv';
 import { moeSteps } from '../moe';
 import { flashSteps } from '../flash';
+import { crossSteps } from '../cross';
 import normalization from '../p1/normalization';
 import ffn from '../p1/ffn';
 import lora from '../p1/lora';
@@ -33,6 +34,7 @@ describe('公式的就地符号说明', () => {
     kvSteps,
     moeSteps,
     flashSteps,
+    crossSteps,
     ...[normalization, ffn, lora, quantization, decoding, preference, memory, ssm, optimizer, context, scaling].map(
       (topic) => topic.steps,
     ),

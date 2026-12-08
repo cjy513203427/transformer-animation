@@ -13,6 +13,7 @@ import { sources, steps } from '../../content/attention';
 import { TransformerOverview } from './TransformerOverview';
 import { AttentionLesson } from './AttentionLesson';
 import { MultiHeadLesson } from './MultiHeadLesson';
+import { CrossAttentionLesson } from './CrossAttentionLesson';
 import { GuidedAttention } from './GuidedAttention';
 import type { LessonMode } from '../../state/lesson';
 import {
@@ -24,7 +25,9 @@ import {
   W_V,
 } from '../../math/attention';
 import {
+  CROSS_STEP_COUNT,
   HEAD_STEP_COUNT,
+  moveCrossStep,
   moveHeadStep,
   moveStep,
   presetState,
@@ -177,6 +180,11 @@ export default function AttentionLab() {
     setState((s) => ({ ...s, heads: { ...s.heads, step } }));
   }
 
+  function jumpCross(step: number) {
+    setPlaying(false);
+    setState((s) => ({ ...s, cross: { ...s.cross, step } }));
+  }
+
   function switchLesson(lesson: LessonMode) {
     setPlaying(false);
     if (experience === 'offer') {
@@ -230,28 +238,48 @@ export default function AttentionLab() {
     if (state.view.lesson === 'heads') {
       if (!playing && state.heads.step === HEAD_STEP_COUNT - 1)
         setState((s) => ({ ...s, heads: { ...s.heads, step: 0 } }));
+    } else if (state.view.lesson === 'cross') {
+      if (!playing && state.cross.step === CROSS_STEP_COUNT - 1)
+        setState((s) => ({ ...s, cross: { ...s.cross, step: 0 } }));
     } else if (state.step === STEP_COUNT - 1) setState((s) => ({ ...s, step: 0 }));
     setPlaying((p) => !p);
   }
 
   useEffect(() => {
     if (!playing) return;
-    const heads = state.view.lesson === 'heads';
+    const lesson = state.view.lesson;
     const timer = window.setInterval(
-      () => setState((s) => (heads ? moveHeadStep(s, 1) : moveStep(s, 1))),
+      () =>
+        setState((s) =>
+          lesson === 'heads'
+            ? moveHeadStep(s, 1)
+            : lesson === 'cross'
+              ? moveCrossStep(s, 1)
+              : moveStep(s, 1),
+        ),
       (state.view.lesson === 'numbers' ? 1600 : 7000) / state.view.speed,
     );
     return () => window.clearInterval(timer);
   }, [playing, state.view.speed, state.view.lesson]);
 
   useEffect(() => {
-    if (state.step === STEP_COUNT - 1 && state.view.lesson !== 'heads') setPlaying(false);
+    if (
+      state.step === STEP_COUNT - 1 &&
+      state.view.lesson !== 'heads' &&
+      state.view.lesson !== 'cross'
+    )
+      setPlaying(false);
   }, [state.step, state.view.lesson]);
 
   useEffect(() => {
     if (state.heads.step === HEAD_STEP_COUNT - 1 && state.view.lesson === 'heads')
       setPlaying(false);
   }, [state.heads.step, state.view.lesson]);
+
+  useEffect(() => {
+    if (state.cross.step === CROSS_STEP_COUNT - 1 && state.view.lesson === 'cross')
+      setPlaying(false);
+  }, [state.cross.step, state.view.lesson]);
 
   useEffect(() => {
     const pause = () => {
@@ -308,7 +336,7 @@ export default function AttentionLab() {
           <h1>{Tx('{#0}：信息怎样在词之间流动', <span>Attention</span>)}</h1>
           <p>
             {T(
-              '一个词怎样“读”到上下文里的其他词？先看 Attention 在整个模型里的位置，再把它拆成 Q、K、V，用三个词、每个词两个数，把整条计算亲手核对一遍。第一次来的话，点下面的“跟着做一次”。',
+              '一个词怎样“读”到上下文里的其他词？先看 Attention 在整个模型里的位置，再把它拆成 Q、K、V，用三个词、每个词两个数，把整条计算亲手核对一遍；之后再看多头怎样切分与合并，以及翻译模型里 Q 与 K、V 来自两条序列的交叉注意力。第一次来的话，点下面的“跟着做一次”。',
             )}
           </p>
         </div>
@@ -385,6 +413,7 @@ export default function AttentionLab() {
                 ['guide', T('拆开 Attention')],
                 ['numbers', T('动手核对')],
                 ['heads', T('多头注意力')],
+                ['cross', T('交叉注意力')],
               ] as const
             ).map(([mode, title]) => (
               <button
@@ -436,6 +465,20 @@ export default function AttentionLab() {
                 setState(next);
               }}
               onJump={jumpHead}
+              playing={playing}
+              onTogglePlay={togglePlay}
+              reducedMotion={reducedMotion}
+              onOpenSingleHead={() => switchLesson('guide')}
+            />
+          )}
+          {state.view.lesson === 'cross' && (
+            <CrossAttentionLesson
+              state={state}
+              onState={(next) => {
+                setPlaying(false);
+                setState(next);
+              }}
+              onJump={jumpCross}
               playing={playing}
               onTogglePlay={togglePlay}
               reducedMotion={reducedMotion}
@@ -1119,6 +1162,11 @@ export default function AttentionLab() {
               <Tex tex="d_{\mathrm{model}} = 4" />,
               <Tex tex="W_O" />,
               <Tex tex="\sqrt{d_{\mathrm{key}}}" />,
+            )}
+          </p>
+          <p>
+            {T(
+              '交叉注意力层对应第 9.9 节与原论文 §3.2.3 的编码器–解码器注意力：Q 来自解码器状态，K、V 来自编码器输出，不加因果 Mask，只屏蔽源句的 PAD；为便于对照，投影参数借用单头实验的 W。',
             )}
           </p>
           <p>

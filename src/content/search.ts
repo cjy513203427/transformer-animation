@@ -207,7 +207,8 @@ export function fuzzyMatchesText(query: string, text: string): boolean {
 }
 
 const TOPIC_ALIASES: Record<TopicId, string> = {
-  attention: 'attention self-attention scaled dot product qkv multi-head mha 注意力 点积 多头 权重',
+  attention:
+    'attention self-attention scaled dot product qkv multi-head mha cross-attention encoder-decoder 注意力 点积 多头 权重 交叉注意力 编码器 解码器',
   linear:
     'linear transform matrix multiplication geometry determinant dot product 2d shear rotate 矩阵乘法 线性变换 几何 行列式 剪切 旋转 点积',
   bpe: 'tokenization tokenizer bpe subword byte utf-8 embedding vocab 分词 词表 字节 嵌入',
@@ -216,7 +217,8 @@ const TOPIC_ALIASES: Record<TopicId, string> = {
   ffn: 'ffn feed forward mlp relu gelu swiglu residual dropout jacobian 前馈 非线性 残差 梯度',
   forward:
     'forward pass decoder block model.py pytorch embedding lm head logits pre-norm 完整前向 前向传播 架构地图 模型定义',
-  inference: 'training inference prefill decode kv cache teacher forcing causal mask inference.py 训练 推理 缓存 生成',
+  inference:
+    'training inference prefill decode kv cache teacher forcing causal mask inference.py padding pad batch attention mask 训练 推理 缓存 生成 补齐 批量',
   decoding: 'decoding sampling temperature top-k top-p nucleus greedy beam search 解码 采样 温度 束搜索 贪心',
   kv: 'kv cache mha mqa gqa mla deepseek-v2 latent absorb rope 缓存 共享头 压缩 矩阵吸收',
   flash: 'flashattention flash attention online softmax tiling hbm sram io 分块 在线归一化 显存',

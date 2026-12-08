@@ -1,6 +1,6 @@
 /* 训练、生成与缓存：格子用颜色和文字共同标注读取、复用与失效状态。 */
 .inf-steps {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 .inf-columns {
   grid-template-columns: minmax(300px, 0.85fr) minmax(0, 1.15fr);
@@ -124,6 +124,38 @@
   color: #1e1b18;
   font-weight: 700;
 }
+.inf-real {
+  background: #fbf8f2;
+  border-color: #8a8478;
+  color: #1e1b18;
+}
+.inf-pad {
+  background: #ece4d7;
+  border: 1px dashed #8a8478;
+  color: #5d574d;
+  font-style: italic;
+}
+.inf-padmask {
+  background: repeating-linear-gradient(135deg, #ece4d7, #ece4d7 4px, #c9c6be 4px, #c9c6be 5px);
+  border: 1px dashed #8a8478;
+  color: #5d574d;
+}
+.inf-padread {
+  background: repeating-linear-gradient(45deg, #f3d3c4, #f3d3c4 5px, #ecc0ab 5px, #ecc0ab 7px);
+  border: 2px solid #b5502a;
+  color: #7a240a;
+  font-weight: 600;
+}
+.inf-pad-tables {
+  display: grid;
+  gap: 14px;
+}
+.exp-chip-pad {
+  border-style: dashed;
+  background: #ece4d7;
+  font-style: italic;
+  color: #5d574d;
+}
 .inf-row-changed th {
   color: #8a3220;
 }
@@ -153,6 +185,12 @@
 }
 
 @media (max-width: 700px) {
+  .inf-steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .inf-steps button:nth-child(n + 5) {
+    border-top: 1px solid #dfd6c8;
+  }
   .inf-steps button {
     font-size: 9px;
     padding: 11px 1px;

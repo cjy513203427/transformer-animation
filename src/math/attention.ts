@@ -41,17 +41,31 @@ export function softmax(row: number[]): number[] {
   return weights.map((value) => value / sum);
 }
 
-export function attention(q: Matrix, k: Matrix, v: Matrix, causal = false, scaled = true) {
+/**
+ * Scaled dot-product attention with row vectors. `keyMask[j] = false` removes key j from every
+ * row (a padding mask); it is applied together with the causal mask, before Softmax.
+ */
+export function attention(
+  q: Matrix,
+  k: Matrix,
+  v: Matrix,
+  causal = false,
+  scaled = true,
+  keyMask?: readonly boolean[],
+) {
   const [queries, dimensions] = shape(q);
   const [keys, keyDimensions] = shape(k);
   const [values] = shape(v);
   if (dimensions !== keyDimensions || keys !== values)
     throw new Error('Q/K 维度与 K/V 长度必须匹配。');
   if (causal && queries !== keys) throw new Error('此教学实现的因果 Mask 要求 Q/K 位置一一对应。');
+  if (keyMask && keyMask.length !== keys) throw new Error('Key Mask 的长度必须等于 Key 数。');
   const divisor = scaled ? Math.sqrt(dimensions) : 1;
   const rawScores = matmul(q, transpose(k));
   const scores = rawScores.map((row) => row.map((x) => x / divisor));
-  const masked = scores.map((row, i) => row.map((x, j) => (causal && j > i ? -Infinity : x)));
+  const masked = scores.map((row, i) =>
+    row.map((x, j) => ((causal && j > i) || (keyMask && !keyMask[j]) ? -Infinity : x)),
+  );
   const probabilities = masked.map(softmax);
   return { rawScores, scores, masked, probabilities, output: matmul(probabilities, v) };
 }

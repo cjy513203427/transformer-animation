@@ -1,11 +1,20 @@
 import type { Matrix } from '../math/attention';
 import { HEAD_OPTIONS, type HeadCount } from '../math/multihead';
+import {
+  CROSS_SOURCE,
+  CROSS_TARGET,
+  SOURCE_MODES,
+  type CrossEdit,
+  type SourceMode,
+} from '../math/cross';
 import { ARCHITECTURE_NODES, LESSON_MODES, type ArchitectureNode, type LessonMode } from './lesson';
 import { T } from '../i18n';
 
 export const STEP_COUNT = 5;
 /** 投影 → 切分多头 → 矩阵变形 → 每头 Attention → Concatenate → Wo */
 export const HEAD_STEP_COUNT = 6;
+/** 两路输入 → 打分 → 屏蔽与归一化 → 加权求和 → 与自注意力对照 */
+export const CROSS_STEP_COUNT = 5;
 export type Preset = 'basic' | 'value' | 'causal' | 'uniform' | 'bidirectional';
 
 /** The multi-head lesson keeps its own timeline, so it never mixes with the single-head steps. */
@@ -17,8 +26,18 @@ export interface HeadsState {
   keyDelta: number;
 }
 
+/** The cross-attention lesson keeps its own timeline as well. */
+export interface CrossState {
+  step: number;
+  /** Observed decoder (target) position. */
+  query: number;
+  source: SourceMode;
+  /** Executed intervention on one hidden-state row; delta 0 means none. The draft is not shared. */
+  edit: CrossEdit;
+}
+
 export interface ExperimentState {
-  version: 3;
+  version: 4;
   config: { causal: boolean; scaled: boolean };
   input: { x: Matrix; keyDelta: number; valueDelta: number };
   step: number;
@@ -32,15 +51,20 @@ export interface ExperimentState {
     architectureNode: ArchitectureNode;
   };
   heads: HeadsState;
+  cross: CrossState;
 }
 
 function initialHeads(): HeadsState {
   return { step: 0, numHeads: 2, query: 2, keyDelta: 0 };
 }
 
+export function initialCross(): CrossState {
+  return { step: 0, query: 0, source: 'plain', edit: { side: 'source', row: 0, delta: 0 } };
+}
+
 export function initialState(): ExperimentState {
   return {
-    version: 3,
+    version: 4,
     config: { causal: true, scaled: true },
     input: {
       x: [
@@ -62,6 +86,7 @@ export function initialState(): ExperimentState {
       architectureNode: 'attention',
     },
     heads: initialHeads(),
+    cross: initialCross(),
   };
 }
 
@@ -119,10 +144,37 @@ function validateHeads(value: unknown): HeadsState | null {
   return { step, numHeads: numHeads as HeadCount, query, keyDelta };
 }
 
+function validateCross(value: unknown): CrossState | null {
+  if (!record(value) || !record(value.edit)) return null;
+  const { step, query, source, edit } = value;
+  if (
+    !bounded(step, 0, CROSS_STEP_COUNT - 1, true) ||
+    !bounded(query, 0, CROSS_TARGET.length - 1, true) ||
+    !SOURCE_MODES.some((mode) => mode === source)
+  )
+    return null;
+  const rows =
+    edit.side === 'target'
+      ? CROSS_TARGET.length
+      : CROSS_SOURCE.length + (source === 'plain' ? 0 : 1);
+  if (
+    (edit.side !== 'source' && edit.side !== 'target') ||
+    !bounded(edit.row, 0, rows - 1, true) ||
+    !bounded(edit.delta, -4, 4)
+  )
+    return null;
+  return {
+    step,
+    query,
+    source: source as SourceMode,
+    edit: { side: edit.side, row: edit.row, delta: edit.delta },
+  };
+}
+
 export function validateState(value: unknown): ExperimentState | null {
   if (
     !record(value) ||
-    (value.version !== 1 && value.version !== 2 && value.version !== 3) ||
+    ![1, 2, 3, 4].includes(value.version as number) ||
     !record(value.config) ||
     !record(value.input) ||
     !record(value.view)
@@ -137,8 +189,13 @@ export function validateState(value: unknown): ExperimentState | null {
   )
     return null;
   // Links created before the multi-head lesson existed start it from its default example.
-  const heads = value.version === 3 ? validateHeads(value.heads) : initialHeads();
+  const heads =
+    value.version === 3 || value.version === 4 ? validateHeads(value.heads) : initialHeads();
   if (!heads) return null;
+  // Links created before the cross-attention lesson existed start it from its default example.
+  const cross = value.version === 4 ? validateCross(value.cross) : initialCross();
+  if (!cross) return null;
+  if (lesson === 'cross' && value.version !== 4) return null;
   if (typeof config.causal !== 'boolean' || typeof config.scaled !== 'boolean') return null;
   if (!bounded(input.keyDelta, -4, 4) || !bounded(input.valueDelta, -4, 4)) return null;
   if (
@@ -161,7 +218,7 @@ export function validateState(value: unknown): ExperimentState | null {
     return null;
   // Reconstruct a whitelist: unrelated/private fields are never serialized.
   return {
-    version: 3,
+    version: 4,
     config: { causal: config.causal, scaled: config.scaled },
     input: {
       x: input.x.map((row) => [...row]),
@@ -179,6 +236,7 @@ export function validateState(value: unknown): ExperimentState | null {
       architectureNode: architectureNode as ArchitectureNode,
     },
     heads,
+    cross,
   };
 }
 
@@ -207,4 +265,9 @@ export function moveStep(state: ExperimentState, delta: number): ExperimentState
 export function moveHeadStep(state: ExperimentState, delta: number): ExperimentState {
   const step = Math.max(0, Math.min(HEAD_STEP_COUNT - 1, state.heads.step + delta));
   return { ...state, heads: { ...state.heads, step } };
+}
+
+export function moveCrossStep(state: ExperimentState, delta: number): ExperimentState {
+  const step = Math.max(0, Math.min(CROSS_STEP_COUNT - 1, state.cross.step + delta));
+  return { ...state, cross: { ...state.cross, step } };
 }

@@ -186,6 +186,11 @@ export const INFERENCE_PY_CODE: LinkedCodeSpec = {
     '        logits, kv_cache = model(next_id, kv_cache=kv_cache)  # Decode',
     '        next_id = logits[:, -1].argmax(-1, keepdim=True)',
     '        # Prefix edit or shifted positions -> invalidate affected kv_cache',
+    '# Batched prompts: pad to one length, mask PAD keys, count positions from real tokens',
+    'ids, keep = pad(prompts, pad_id, side="left")   # keep: 1 = real token, 0 = PAD',
+    'pos = (keep.cumsum(-1) - 1).clamp(min=0)',
+    'logits = model(ids, causal=True, key_mask=keep, positions=pos)',
+    'next_ids = logits[:, -1].argmax(-1)   # right padding: read each row at its last real token',
   ],
 };
 
@@ -213,5 +218,11 @@ export const INFERENCE_PY_HIGHLIGHTS: CodeHighlight[] = [
   {
     lines: [16],
     note: T('改动前缀或滑动窗口平移位置编号后，依赖旧前缀/旧位置的缓存条目必须失效重算。'),
+  },
+  {
+    lines: [18, 19, 20, 21],
+    note: T(
+      'keep 同时决定两件事：Softmax 前屏蔽哪些 Key，以及位置编号从哪里起算。左侧补齐时最后一列都是真实 token，logits[:, -1] 可以直接用。',
+    ),
   },
 ];

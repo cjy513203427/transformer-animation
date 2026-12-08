@@ -1,15 +1,17 @@
-import { MAX_DECODE_STEPS, VOCAB } from '../math/inference';
+import { MAX_DECODE_STEPS, VOCAB, type PaddingOptions } from '../math/inference';
 import { T } from '../i18n';
 
-/** 训练并行 → 无缓存基线 → Prefill → Decode 一步 → 缓存对照重算 → 缓存何时失效 */
-export const INFERENCE_STEP_COUNT = 6;
+/** 训练并行 → 无缓存基线 → Prefill → Decode 一步 → 缓存对照重算 → 缓存何时失效 → Padding 与批量 */
+export const INFERENCE_STEP_COUNT = 7;
 /** The prompt used by every generation scene: a b c. */
 export const PROMPT = [0, 1, 2];
 /** The training sample: inputs a b c d, targets b c d e. */
 export const TRAIN_SEQUENCE = [0, 1, 2, 3, 4];
+/** The padding scene batches the prompt a b c with a shorter prompt e e. */
+export const BATCH_PROMPTS = [PROMPT, [4, 4]];
 
 export interface InferenceState {
-  version: 1;
+  version: 2;
   step: number;
   view: { explanations: boolean; speed: number };
   /** Training counterfactual: replace input x[pos] with `token`, targets unchanged. */
@@ -18,16 +20,22 @@ export interface InferenceState {
   decode: { steps: number };
   /** Cache scene: replace prompt token `pos`, or slide the window by one token. */
   cache: { mode: 'edit' | 'slide'; pos: number; token: number };
+  /** Padding scene: which side gets PAD, whether PAD keys are masked, how positions are counted. */
+  pad: PaddingOptions;
 }
+
+/** The book's §16.5 setting: right padding, PAD masked, positions from the real tokens. */
+const initialPad = (): PaddingOptions => ({ side: 'right', maskPad: true, positions: 'real' });
 
 export function initialInferenceState(): InferenceState {
   return {
-    version: 1,
+    version: 2,
     step: 0,
     view: { explanations: true, speed: 1 },
     train: { pos: 2, token: 5, applied: false },
     decode: { steps: 3 },
     cache: { mode: 'edit', pos: 1, token: 5 },
+    pad: initialPad(),
   };
 }
 
@@ -41,7 +49,7 @@ function int(value: unknown, min: number, max: number): value is number {
 export function validateInferenceState(value: unknown): InferenceState | null {
   if (
     !record(value) ||
-    value.version !== 1 ||
+    (value.version !== 1 && value.version !== 2) ||
     !record(value.view) ||
     !record(value.train) ||
     !record(value.decode) ||
@@ -66,14 +74,24 @@ export function validateInferenceState(value: unknown): InferenceState | null {
     !int(cache.token, 0, lastToken)
   )
     return null;
+  // Version 1 links predate the padding scene and start it from the book's setting.
+  const pad = value.version === 1 ? initialPad() : value.pad;
+  if (
+    !record(pad) ||
+    (pad.side !== 'left' && pad.side !== 'right') ||
+    typeof pad.maskPad !== 'boolean' ||
+    (pad.positions !== 'real' && pad.positions !== 'slot')
+  )
+    return null;
   // Rebuild from a whitelist so unrelated fields never travel inside a shared link.
   return {
-    version: 1,
+    version: 2,
     step: value.step,
     view: { explanations: view.explanations, speed: view.speed as number },
     train: { pos: train.pos, token: train.token, applied: train.applied },
     decode: { steps: decode.steps },
     cache: { mode: cache.mode, pos: cache.pos, token: cache.token },
+    pad: { side: pad.side, maskPad: pad.maskPad, positions: pad.positions },
   };
 }
 

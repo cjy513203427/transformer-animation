@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
-import { NUM_LAYERS, VOCAB, type Generation } from '../../math/inference';
+import {
+  NUM_LAYERS,
+  VOCAB,
+  type BatchRowResult,
+  type Generation,
+  type Slot,
+} from '../../math/inference';
 import { PROMPT } from '../../state/inference';
 import { T } from '../../i18n';
 
@@ -17,7 +23,11 @@ type Kind =
   | 'dropped'
   | 'unknown'
   | 'target'
-  | 'count';
+  | 'count'
+  | 'real'
+  | 'pad'
+  | 'padmask'
+  | 'padread';
 
 interface Cell {
   text: string;
@@ -45,6 +55,10 @@ const LEGEND: Partial<Record<Kind, string>> = {
   dropped: T('丢弃：移出窗口'),
   unknown: T('？先预测，再核对'),
   count: T('数字：这个位置的 K、V 一共被算了几次'),
+  real: T('真实 token；“·”后面是它的位置编号'),
+  pad: T('PAD：只为凑齐长度；“·”后面是它的位置编号'),
+  padmask: T('PAD 已屏蔽：Softmax 之前设为 −∞，权重为 0'),
+  padread: T('PAD 被读到：它的 V 混进了这一行的结果'),
 };
 
 function Grid({
@@ -106,6 +120,8 @@ function Grid({
 }
 
 const name = (id: number) => VOCAB[id];
+const slotName = (slot: Slot) => (slot === null ? 'PAD' : name(slot));
+const pct = (p: number) => `${(p * 100).toFixed(0)}%`;
 const layerLabel = (layer: number) => T('第 {#0} 层', layer + 1);
 
 export function CacheDiagram({
@@ -114,6 +130,7 @@ export function CacheDiagram({
   decodeSteps,
   training,
   invalidation,
+  padding,
 }: {
   step: number;
   generation: Generation;
@@ -125,6 +142,7 @@ export function CacheDiagram({
     flags: (boolean | null)[][];
     revealed: boolean;
   };
+  padding: BatchRowResult[];
 }) {
   const cached = generation.tokens.slice(0, PROMPT.length + decodeSteps);
   const positions = cached.map((id, p) => ({ label: name(id), sub: `pos ${p}` }));
@@ -235,7 +253,7 @@ export function CacheDiagram({
         ]}
       />
     );
-  } else {
+  } else if (step === 5) {
     const { mode, ids, flags, revealed } = invalidation;
     title =
       mode === 'edit'
@@ -255,6 +273,47 @@ export function CacheDiagram({
           }),
         }))}
       />
+    );
+  } else {
+    title = T('同一批的两条序列：PAD 只为凑齐长度');
+    const b = padding[1];
+    const slots = b.batch.slots;
+    const weights = b.batch.layers[0].weights;
+    content = (
+      <div className="inf-pad-tables">
+        <Grid
+          caption={T('批里的两条序列：格内是 token 与位置编号')}
+          corner={T('序列 ↓ 格 →')}
+          columns={slots.map((_, i) => ({ label: T('格 {#0}', i) }))}
+          rows={padding.map((row, r) => ({
+            label: r === 0 ? T('序列 A') : T('序列 B'),
+            note: T('从格 {#0} 读下一个词', row.lastReal),
+            cells: row.batch.slots.map((slot, i): Cell => ({
+              text: `${slotName(slot)}·${row.batch.positions[i]}`,
+              kind: slot === null ? 'pad' : 'real',
+            })),
+          }))}
+        />
+        <Grid
+          caption={T('序列 B 的第 1 层：每个 Query 格能读哪些 Key 格，以及分到的权重')}
+          corner="Q ↓ K →"
+          columns={slots.map((slot, j) => ({ label: slotName(slot), sub: T('格 {#0}', j) }))}
+          rows={slots.map((slot, i) => ({
+            label: T('格 {#0}', i),
+            note:
+              slot === null
+                ? b.batch.emptyRows.includes(i)
+                  ? T('PAD 行 · 无可读的 Key')
+                  : T('PAD 行 · 没人使用')
+                : name(slot),
+            cells: slots.map((key, j): Cell => {
+              if (b.batch.readable[i][j])
+                return { text: pct(weights[i][j]), kind: key === null ? 'padread' : 'visible' };
+              return j > i ? { text: T('未来'), kind: 'masked' } : { text: 'PAD', kind: 'padmask' };
+            }),
+          }))}
+        />
+      </div>
     );
   }
 

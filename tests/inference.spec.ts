@@ -123,17 +123,98 @@ test('分享链接恢复、坏链接回退与目录导航', async ({ page }) => 
   state.decode = { steps: 4 };
   state.view = { explanations: false, speed: 2 };
   await page.goto('/inference-cache' + serializeInferenceState(state));
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('4 / 6');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('4 / 7');
   await expect(page.locator('.exp-range output')).toHaveText('4');
   await expect(page.getByText('先自己说一遍')).toBeVisible();
   await expect(page.getByRole('button', { name: '显示说明', exact: true })).toBeVisible();
 
   await page.goto('/inference-cache#inf=%7Bbroken');
   await expect(page.getByRole('status').first()).toContainText('分享链接无效');
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('1 / 6');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('1 / 7');
 
   await goToExperiment(page, '位置编码');
   await expect(page).toHaveURL(/\/position$/);
   await goToExperiment(page, '训练、生成与缓存');
   await expect(page).toHaveURL(/\/inference-cache$/);
+});
+
+test('Padding 与批量：补齐方向、屏蔽与位置编号，预测后核对并可分享', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/inference-cache');
+  await page.getByRole('button', { name: /Padding 与批量$/ }).click();
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 7');
+  const check = page.getByRole('button', { name: '批量计算并核对 →', exact: true });
+  const verdict = page.locator('.exp-widget > .exp-verdict');
+
+  // Default (Chinese original §16.5): right padding, PAD masked, positions from real tokens.
+  await page.getByRole('button', { name: '和单独计算完全一样', exact: true }).click();
+  await check.click();
+  await expect(verdict).toContainText('序列 B 的真实 token 与单独计算的最大差为 0');
+  await expect(verdict).toContainText('与计算一致');
+  const reads = page.getByRole('table', { name: '下一个词从哪一格读', exact: true });
+  await expect(reads.locator('tr', { hasText: 'logits[:, -1]（格 2）' })).toContainText('PAD');
+  await expect(reads.locator('tr', { hasText: 'logits[:, -1]（格 2）' })).toHaveClass(
+    /exp-changed/,
+  );
+  await expect(reads.locator('tr', { hasText: '最后一个真实 token（格 1）' })).not.toHaveClass(
+    /exp-changed/,
+  );
+
+  // Left padding without the padding mask: the causal mask no longer hides PAD.
+  await page
+    .getByRole('group', { name: '补齐方向', exact: true })
+    .getByRole('button', { name: '左侧（批量生成常用）', exact: true })
+    .click();
+  await page
+    .getByRole('group', { name: '屏蔽 PAD', exact: true })
+    .getByRole('button', { name: '不屏蔽', exact: true })
+    .click();
+  await expect(verdict).toHaveCount(0);
+  await page.getByRole('button', { name: '会和单独计算不同', exact: true }).click();
+  await check.click();
+  await expect(verdict).toContainText('PAD 在左边，因果 Mask 挡不住它');
+  await expect(verdict).toContainText('与计算一致');
+  const slots = page.getByRole('table', { name: '序列 B：批量与单独计算逐格对照', exact: true });
+  await expect(slots.locator('tr.exp-changed')).toHaveCount(2);
+
+  // Masked again but positions by slot index: the real tokens shift by one position.
+  await page
+    .getByRole('group', { name: '屏蔽 PAD', exact: true })
+    .getByRole('button', { name: '屏蔽', exact: true })
+    .click();
+  await page
+    .getByRole('group', { name: '位置编号', exact: true })
+    .getByRole('button', { name: '按格子序号', exact: true })
+    .click();
+  await check.click();
+  await expect(verdict).toContainText('位置按格子序号计，真实 token 的位置整体后移了 1 格。');
+  await page
+    .getByRole('group', { name: '位置编号', exact: true })
+    .getByRole('button', { name: '从真实 token 起算', exact: true })
+    .click();
+  await check.click();
+  await expect(verdict).toContainText('最大差为 0');
+  await expect(page.getByText(/^格 0 是 PAD，屏蔽后它没有任何能读的 Key/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
+    false,
+  );
+
+  // The padding settings travel with the share link.
+  const state = initialInferenceState();
+  state.step = 6;
+  state.pad = { side: 'left', maskPad: false, positions: 'slot' };
+  await page.goto('/inference-cache' + serializeInferenceState(state));
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 7');
+  await expect(
+    page
+      .getByRole('group', { name: '屏蔽 PAD', exact: true })
+      .getByRole('button', { name: '不屏蔽', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page
+      .getByRole('group', { name: '位置编号', exact: true })
+      .getByRole('button', { name: '按格子序号', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
 });

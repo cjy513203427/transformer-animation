@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  initialCross,
   initialState,
+  moveCrossStep,
   moveHeadStep,
   moveStep,
   presetState,
@@ -31,8 +33,25 @@ describe('分享状态与步骤', () => {
   });
   it('拒绝版本、维度、类型及范围错误', () => {
     const cases = [
-      { ...initialState(), version: 4 },
+      { ...initialState(), version: 5 },
       { ...initialState(), heads: undefined },
+      { ...initialState(), cross: undefined },
+      { ...initialState(), cross: { ...initialCross(), step: 5 } },
+      { ...initialState(), cross: { ...initialCross(), query: 2 } },
+      { ...initialState(), cross: { ...initialCross(), source: 'padded' } },
+      { ...initialState(), cross: { ...initialCross(), edit: { side: 'both', row: 0, delta: 1 } } },
+      {
+        ...initialState(),
+        cross: { ...initialCross(), edit: { side: 'source', row: 3, delta: 1 } },
+      },
+      {
+        ...initialState(),
+        cross: { ...initialCross(), edit: { side: 'target', row: 2, delta: 1 } },
+      },
+      {
+        ...initialState(),
+        cross: { ...initialCross(), edit: { side: 'source', row: 0, delta: 5 } },
+      },
       { ...initialState(), heads: { ...initialState().heads, numHeads: 3 } },
       { ...initialState(), heads: { ...initialState().heads, step: 6 } },
       { ...initialState(), heads: { ...initialState().heads, query: 3 } },
@@ -78,7 +97,7 @@ describe('分享状态与步骤', () => {
     };
     const restored = restoreState('#lab=' + encodeURIComponent(JSON.stringify(old)));
     expect(restored.warning).toBeNull();
-    expect(restored.state.version).toBe(3);
+    expect(restored.state.version).toBe(4);
     expect(restored.state.heads).toEqual(initialState().heads);
     expect(restored.state.view.lesson).toBe('numbers');
     expect(restored.state.view.query).toBe(2);
@@ -107,6 +126,30 @@ describe('分享状态与步骤', () => {
     state.view.lesson = 'heads';
     state.heads = { step: 5, numHeads: 4, query: 0, keyDelta: -2.5 };
     expect(restoreState(serializeState(state))).toEqual({ state, warning: null });
+  });
+  it('v3 链接迁移到 v4，交叉注意力课程从默认示例开始；v3 不能指向新层次', () => {
+    const { cross: _cross, ...rest } = initialState();
+    const v3 = { ...rest, version: 3, heads: { step: 4, numHeads: 4, query: 1, keyDelta: 1 } };
+    const restored = restoreState('#lab=' + encodeURIComponent(JSON.stringify(v3)));
+    expect(restored.warning).toBeNull();
+    expect(restored.state.heads).toEqual(v3.heads);
+    expect(restored.state.cross).toEqual(initialCross());
+    expect(validateState({ ...v3, view: { ...v3.view, lesson: 'cross' } })).toBeNull();
+  });
+  it('交叉注意力的步骤、观察位置、源句补齐与已执行的干预可分享恢复', () => {
+    const state = initialState();
+    state.view.lesson = 'cross';
+    state.cross = {
+      step: 4,
+      query: 1,
+      source: 'masked',
+      edit: { side: 'source', row: 3, delta: -2.5 },
+    };
+    expect(restoreState(serializeState(state))).toEqual({ state, warning: null });
+    const forward = moveCrossStep(state, 10);
+    expect(forward.cross.step).toBe(4);
+    expect(forward.step).toBe(state.step);
+    expect(moveCrossStep(forward, -10).cross.step).toBe(0);
   });
   it('多头步骤独立于单头步骤，且不越界', () => {
     const state = initialState();

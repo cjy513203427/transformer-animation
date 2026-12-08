@@ -105,6 +105,22 @@ export const inferenceSteps: {
     ),
     chapter: [T('第 22.6 节 · 多轮对话不是自动白送'), CH22],
   },
+  {
+    name: T('Padding 与批量'),
+    title: T('批量推理：补齐用的 PAD 会不会混进结果？'),
+    explanation: T(
+      '把提示 a b c 和更短的 e e 放进同一批，短的那条要用 PAD 补到同样长，才能拼成一个矩阵。PAD 只是占位，不是上下文：要在 Softmax 之前把 PAD 所在的 Key 设为 $-\\infty$（padding mask），和因果 Mask 一起用。补在左边时，真实 token 的位置编号要从第一个真实 token 起算，否则同一句话会被当成从位置 1 开始。下一个词从每一行最后一个真实 token 读：右侧补齐时那不是最后一列。检查标准只有一个：批里每条序列的结果，都要和它单独计算时一样。',
+    ),
+    takeaway: T(
+      'PAD 只用来凑齐形状：用 padding mask 把它挡在 Softmax 之外，位置从真实 token 起算，下一个词从每行最后一个真实 token 读。',
+    ),
+    prompt: T('右侧补齐时，不屏蔽 PAD 会影响真实 token 吗？左侧补齐呢？下一个词应该从哪一列读？'),
+    symbols: inferenceSymbols[6],
+    formula: T(
+      'M_{ij}=\\begin{cases}0 & j\\le i\\ \\text{且}\\ m_j=1\\\\-\\infty & \\text{其他}\\end{cases},\\qquad \\mathrm{pos}_i=\\sum_{j<i} m_j',
+    ),
+    chapter: [T('第 16.5 节 · Padding 和批量推理'), CH16],
+  },
 ];
 
 export const inferenceSources = [
@@ -117,6 +133,10 @@ export const inferenceSources = [
   {
     title: T('Attention Is All You Need · §3.2.3 解码器中的 Mask'),
     url: 'https://arxiv.org/abs/1706.03762',
+  },
+  {
+    title: T('Hugging Face Transformers · LLM 教程 · Pitfalls：Padding side（批量生成用左侧补齐）'),
+    url: 'https://huggingface.co/docs/transformers/llm_tutorial',
   },
   {
     title: T(
@@ -134,4 +154,11 @@ export const inferenceMyths = [
   T('训练时标签已知，但前向仍受因果 Mask 约束：第 $t$ 行的输出不使用 $x_{t+1}$ 之后的输入。'),
   T('不承诺固定的加速倍数：实际耗时还取决于内存带宽、批大小和实现。'),
   T('多轮对话界面本身不证明缓存被复用：需要完全相同的 token 前缀、位置编号、权重和运行模式。'),
+  T(
+    'PAD 的分数接近 0 不等于权重为 0：Softmax 里 $e^0 = 1$，只有 $-\\infty$ 才得到 0，所以必须用 Mask。',
+  ),
+  T(
+    '右侧补齐时，统一读 logits 的最后一列会读到 PAD 那一行；要按每行的长度读最后一个真实 token，或改用左侧补齐。',
+  ),
+  T('padding mask 屏蔽的是 Key（不让 PAD 被读）；PAD 自己那一行照样算出数字，只是没人使用。'),
 ];

@@ -45,6 +45,16 @@ const terms = {
     T('位置 t 的第 1 层输出，以及第 2 层据此投影的 K、V；它们依赖从 x₀ 到 xₜ 的前缀。'),
   ],
   function: ['f', T('本例第 1 层的因果前向计算；第 t 行只能使用截至 t 的输入。')],
+  realFlag: ['m_j', T('第 j 格是不是真实 token：1 表示真实 token，0 表示 PAD（attention mask）。')],
+  combinedMask: [
+    'M_{ij}',
+    T('加到分数上的 Mask：第 i 格的 Query 读第 j 格的 Key 时，未来位置和 PAD 都取 −∞，其余为 0。'),
+  ],
+  positionId: [
+    '\\mathrm{pos}_i',
+    T('第 i 格的位置编号：等于它前面真实 token 的个数，PAD 不计数。'),
+  ],
+  slots: ['i,j', T('同一行里的格子序号，从 0 开始；i 是 Query 所在的格，j 是 Key 所在的格。')],
 } satisfies Record<string, FormulaSymbol>;
 
 /** One local glossary for each calculation step, in the same order as the lesson. */
@@ -55,4 +65,5 @@ export const inferenceSymbols = createNotation(terms, [
   ['newVectors', 'projection', 'append', 'dimension', 'softmax', 'transpose'],
   ['count'],
   ['invalidation', 'function'],
+  ['combinedMask', 'realFlag', 'positionId', 'slots', 'sum'],
 ]);
