@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  initialBackward,
   initialCross,
   initialState,
+  moveBackwardStep,
   moveCrossStep,
   moveHeadStep,
   moveStep,
@@ -33,9 +35,10 @@ describe('分享状态与步骤', () => {
   });
   it('拒绝版本、维度、类型及范围错误', () => {
     const cases = [
-      { ...initialState(), version: 5 },
+      { ...initialState(), version: 6 },
       { ...initialState(), heads: undefined },
       { ...initialState(), cross: undefined },
+      { ...initialState(), backward: undefined },
       { ...initialState(), cross: { ...initialCross(), step: 5 } },
       { ...initialState(), cross: { ...initialCross(), query: 2 } },
       { ...initialState(), cross: { ...initialCross(), source: 'padded' } },
@@ -97,7 +100,7 @@ describe('分享状态与步骤', () => {
     };
     const restored = restoreState('#lab=' + encodeURIComponent(JSON.stringify(old)));
     expect(restored.warning).toBeNull();
-    expect(restored.state.version).toBe(4);
+    expect(restored.state.version).toBe(5);
     expect(restored.state.heads).toEqual(initialState().heads);
     expect(restored.state.view.lesson).toBe('numbers');
     expect(restored.state.view.query).toBe(2);
@@ -150,6 +153,36 @@ describe('分享状态与步骤', () => {
     expect(forward.cross.step).toBe(4);
     expect(forward.step).toBe(state.step);
     expect(moveCrossStep(forward, -10).cross.step).toBe(0);
+  });
+  it('v4 链接迁移到 v5，反向传播课程从默认示例开始；v4 不能指向新层次', () => {
+    const { backward: _backward, ...rest } = initialState();
+    const v4 = { ...rest, version: 4, cross: { ...initialCross(), step: 3 } };
+    const restored = restoreState('#lab=' + encodeURIComponent(JSON.stringify(v4)));
+    expect(restored.warning).toBeNull();
+    expect(restored.state.version).toBe(5);
+    expect(restored.state.cross.step).toBe(3);
+    expect(restored.state.backward).toEqual(initialBackward());
+    expect(validateState({ ...v4, view: { ...v4.view, lesson: 'backward' } })).toBeNull();
+  });
+  it('反向传播的步骤、观察位置、Mask、误差行与学习率可分享恢复，越界值被拒绝', () => {
+    const state = initialState();
+    state.view.lesson = 'backward';
+    state.backward = { step: 5, query: 0, causal: false, errorRow: 2, eta: 1.3 };
+    expect(restoreState(serializeState(state))).toEqual({ state, warning: null });
+    for (const bad of [
+      { step: 6 },
+      { query: 3 },
+      { causal: 'yes' },
+      { errorRow: 3 },
+      { errorRow: -2 },
+      { eta: 2.5 },
+      { eta: -0.1 },
+    ])
+      expect(validateState({ ...state, backward: { ...state.backward, ...bad } })).toBeNull();
+    const forward = moveBackwardStep(state, 10);
+    expect(forward.backward.step).toBe(5);
+    expect(forward.step).toBe(state.step);
+    expect(moveBackwardStep(forward, -10).backward.step).toBe(0);
   });
   it('多头步骤独立于单头步骤，且不越界', () => {
     const state = initialState();

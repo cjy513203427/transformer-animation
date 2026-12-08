@@ -25,7 +25,7 @@ SSM / Mamba 实验的“进一步理解”链接到 `/post-transformer#family-rw
 
 补充实验（`src/content/p1/learning.ts`、`learningFrames.ts`，数值在 `src/math/learning.ts`）：
 
-- 训练一步：固定 h:[1,2]、W:[2,3]，单样本交叉熵与 SGD。梯度与中心差分核对；所有 logits 同加常数不改变更新。只训练输出投影，不是完整 Transformer 反向。
+- 训练一步：固定 h:[1,2]、W:[2,3]，单样本交叉熵与 SGD。梯度与中心差分核对；所有 logits 同加常数不改变更新。只训练输出投影，不是完整 Transformer 反向；梯度怎样穿过一层 Attention 见 `/attention` 的“反向传播”层次（[数学说明](math.md#反向传播穿过-attention原书第-159127217-节)）。
 - 策略更新：两个完整回答作为终止动作，按 π_old 精确枚举期望；梯度含 PPO 裁剪项与对 π_ref 的完整 KL，与差分核对；完整期望下价值基线平移不改变更新。未实现逐 token GAE 与 Critic 训练。DPO 步骤固定 A 为 chosen。
 - 学习率轨迹与计算账本（训练实验的“进一步理解”）：`L(w)=w²/2`、`w₀=2` 的 12 步 SGD，可选 3 步 Warmup 加余弦衰减；稠密模型粗估 `C≈6ND`。数值仍随 `#lab=` 分享。
 - 提示链、投票、思路搜索：模板字段、手工候选与固定访问顺序，浏览器做精确算术核对。投票对照比较的是选出的答案（平局单独标记），不是票数；票数比例不称为正确率或置信度。

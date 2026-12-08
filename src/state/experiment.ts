@@ -7,6 +7,7 @@ import {
   type CrossEdit,
   type SourceMode,
 } from '../math/cross';
+import { ERROR_ROWS, type ErrorRow } from '../math/backward';
 import { ARCHITECTURE_NODES, LESSON_MODES, type ArchitectureNode, type LessonMode } from './lesson';
 import { T } from '../i18n';
 
@@ -15,6 +16,8 @@ export const STEP_COUNT = 5;
 export const HEAD_STEP_COUNT = 6;
 /** 两路输入 → 打分 → 屏蔽与归一化 → 加权求和 → 与自注意力对照 */
 export const CROSS_STEP_COUNT = 5;
+/** 前向与损失 → 穿过 O = PV → 穿过 Softmax → 穿过打分 → 回到 W 和 X → 核对与更新 */
+export const BACKWARD_STEP_COUNT = 6;
 export type Preset = 'basic' | 'value' | 'causal' | 'uniform' | 'bidirectional';
 
 /** The multi-head lesson keeps its own timeline, so it never mixes with the single-head steps. */
@@ -36,8 +39,20 @@ export interface CrossState {
   edit: CrossEdit;
 }
 
+/** The backpropagation lesson keeps its own timeline and settings too. */
+export interface BackwardState {
+  step: number;
+  /** Observed position: its rows of dO, dP, dS, dQ and its column of dK, dV are worked out. */
+  query: number;
+  causal: boolean;
+  /** Executed intervention: -1 means every row of O carries error, otherwise only that row. */
+  errorRow: ErrorRow;
+  /** Learning rate of the SGD step in the last step. */
+  eta: number;
+}
+
 export interface ExperimentState {
-  version: 4;
+  version: 5;
   config: { causal: boolean; scaled: boolean };
   input: { x: Matrix; keyDelta: number; valueDelta: number };
   step: number;
@@ -52,6 +67,7 @@ export interface ExperimentState {
   };
   heads: HeadsState;
   cross: CrossState;
+  backward: BackwardState;
 }
 
 function initialHeads(): HeadsState {
@@ -62,9 +78,13 @@ export function initialCross(): CrossState {
   return { step: 0, query: 0, source: 'plain', edit: { side: 'source', row: 0, delta: 0 } };
 }
 
+export function initialBackward(): BackwardState {
+  return { step: 0, query: 1, causal: true, errorRow: -1, eta: 0.5 };
+}
+
 export function initialState(): ExperimentState {
   return {
-    version: 4,
+    version: 5,
     config: { causal: true, scaled: true },
     input: {
       x: [
@@ -87,6 +107,7 @@ export function initialState(): ExperimentState {
     },
     heads: initialHeads(),
     cross: initialCross(),
+    backward: initialBackward(),
   };
 }
 
@@ -171,10 +192,24 @@ function validateCross(value: unknown): CrossState | null {
   };
 }
 
+function validateBackward(value: unknown): BackwardState | null {
+  if (!record(value)) return null;
+  const { step, query, causal, errorRow, eta } = value;
+  if (
+    !bounded(step, 0, BACKWARD_STEP_COUNT - 1, true) ||
+    !bounded(query, 0, 2, true) ||
+    typeof causal !== 'boolean' ||
+    !ERROR_ROWS.some((row) => row === errorRow) ||
+    !bounded(eta, 0, 2)
+  )
+    return null;
+  return { step, query, causal, errorRow: errorRow as ErrorRow, eta };
+}
+
 export function validateState(value: unknown): ExperimentState | null {
   if (
     !record(value) ||
-    ![1, 2, 3, 4].includes(value.version as number) ||
+    ![1, 2, 3, 4, 5].includes(value.version as number) ||
     !record(value.config) ||
     !record(value.input) ||
     !record(value.view)
@@ -189,13 +224,17 @@ export function validateState(value: unknown): ExperimentState | null {
   )
     return null;
   // Links created before the multi-head lesson existed start it from its default example.
-  const heads =
-    value.version === 3 || value.version === 4 ? validateHeads(value.heads) : initialHeads();
+  const version = value.version as number;
+  const heads = version >= 3 ? validateHeads(value.heads) : initialHeads();
   if (!heads) return null;
   // Links created before the cross-attention lesson existed start it from its default example.
-  const cross = value.version === 4 ? validateCross(value.cross) : initialCross();
+  const cross = version >= 4 ? validateCross(value.cross) : initialCross();
   if (!cross) return null;
-  if (lesson === 'cross' && value.version !== 4) return null;
+  if (lesson === 'cross' && version < 4) return null;
+  // Links created before the backpropagation lesson existed start it from its default example.
+  const backward = version === 5 ? validateBackward(value.backward) : initialBackward();
+  if (!backward) return null;
+  if (lesson === 'backward' && version < 5) return null;
   if (typeof config.causal !== 'boolean' || typeof config.scaled !== 'boolean') return null;
   if (!bounded(input.keyDelta, -4, 4) || !bounded(input.valueDelta, -4, 4)) return null;
   if (
@@ -218,7 +257,7 @@ export function validateState(value: unknown): ExperimentState | null {
     return null;
   // Reconstruct a whitelist: unrelated/private fields are never serialized.
   return {
-    version: 4,
+    version: 5,
     config: { causal: config.causal, scaled: config.scaled },
     input: {
       x: input.x.map((row) => [...row]),
@@ -237,6 +276,7 @@ export function validateState(value: unknown): ExperimentState | null {
     },
     heads,
     cross,
+    backward,
   };
 }
 
@@ -270,4 +310,9 @@ export function moveHeadStep(state: ExperimentState, delta: number): ExperimentS
 export function moveCrossStep(state: ExperimentState, delta: number): ExperimentState {
   const step = Math.max(0, Math.min(CROSS_STEP_COUNT - 1, state.cross.step + delta));
   return { ...state, cross: { ...state.cross, step } };
+}
+
+export function moveBackwardStep(state: ExperimentState, delta: number): ExperimentState {
+  const step = Math.max(0, Math.min(BACKWARD_STEP_COUNT - 1, state.backward.step + delta));
+  return { ...state, backward: { ...state.backward, step } };
 }

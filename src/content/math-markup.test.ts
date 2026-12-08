@@ -7,6 +7,7 @@ import { moeBookNotes, moeMyths, moeSteps, moeWhy } from './moe';
 import { flashBookNotes, flashMyths, flashSteps, flashWhy } from './flash';
 import { BOOK_URL } from './book';
 import { crossMyths, crossSteps } from './cross';
+import { backwardMyths, backwardSteps } from './backward';
 import { bookNotes, positionSteps } from './position';
 
 // Prose strings mark inline math as $...$. In an ordinary JS string "\sqrt" silently becomes
@@ -32,6 +33,8 @@ const proseStrings = [
   ...flashMyths,
   ...crossSteps.flatMap((s) => [s.takeaway, s.prompt, s.title]),
   ...crossMyths,
+  ...backwardSteps.flatMap((s) => [s.takeaway, s.prompt, s.title]),
+  ...backwardMyths,
   ...[kvWhy, moeWhy, flashWhy].flatMap((w) => [...w.points, w.analogy?.text ?? '']),
   ...kvBookNotes,
   ...moeBookNotes,
@@ -45,6 +48,7 @@ const displayFormulas = [
   ...moeSteps.map((s) => s.formula),
   ...flashSteps.map((s) => s.formula),
   ...crossSteps.map((s) => s.formula),
+  ...backwardSteps.map((s) => s.formula),
 ];
 
 describe('公式标记', () => {

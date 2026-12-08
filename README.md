@@ -53,13 +53,14 @@ npm run i18n -- check    # 核对英文、德文翻译目录（todo / merge 见 
 
 首次打开会提供“跟着做一次”和“自由探索”两个入口。操作引导用基础三词示例，依次完成选中“喜欢”、预测 P 是否变化、修改 V 并验证、对照 P 与 O 四个任务；可回退、从头再做或随时退出，进入探索时保留已经计算的输入和结果。当前标签页用 sessionStorage 记住已选择探索，不保存实验数据；存储不可用时仍可操作。分享链接直接恢复原实验，不强制进入引导。
 
-自由探索始终提供点选模块、选择矩阵格子的可见提示；只读数值与可点选数值分别标明。“修改 X / K”直接展开输入区。五个学习层次如下：
+自由探索始终提供点选模块、选择矩阵格子的可见提示；只读数值与可点选数值分别标明。“修改 X / K”直接展开输入区。六个学习层次如下：
 
 1. **整体架构**：按第 3 章自下向上的 Post-Norm 主图，点选模块查看“进来什么、做什么、交给谁”，保留位置加法、两条残差支路与 Block × N。
 2. **拆开 Attention**：显示 Q/K 打分支路与 V 绕行支路。先观察一个 token，按生成 QKV、打分/缩放、Mask、Softmax、汇总 V 五步解释；公式按需展开。
 3. **动手核对**：保留完整小矩阵、输入编辑、对照实验和分享链接。
 4. **多头注意力**：对应第 11–12 章，按书中的“投影 → 切分多头 → 矩阵变形 → 每头 Attention → Concatenate → Wo”六步演算。图中的格子随步骤移动，展示同一份数据怎样换一种摆法；每一步都并列本例形状与书中 `[4, 16, 512]` 的形状。可切换 1、2、4 个头，先预测再验证“只改一个头的 K，哪些结果会变”。
 5. **交叉注意力**：对应第 9.9 节与原论文 §3.2.3 的编码器–解码器注意力。翻译例子里 Q 来自解码器状态（2 个目标位置），K、V 来自编码器输出（3 个源 token，可补 1 个 PAD）。五步依次看两路输入、形状为 [目标长度, 源句长度] 的非方阵 S、只屏蔽源句 PAD 而不加因果 Mask、加权求和，以及与自注意力的对照；对照一步实时核对“Q 也取自源句且不加 Mask 时，与单头实验的双向自注意力逐位相同”。先预测再验证：改源句的一行或目标的一行，哪些目标位置的输出会变。投影参数借用单头实验的 W，真实模型的交叉注意力层有自己的参数。
+6. **反向传播**：对应第 15.9、12.7 节与 21.7.2 节（英文版 §15.8、§12.8、§21.4）。在同一张计算图上倒着走六步：给单头输出接一个教学用平方误差 L = ½Σ‖O − Y‖²，穿过 O = PV 得到 dV 与 dP，穿过 Softmax 得到 dS = P∘(dP − D)，穿过打分得到 dQ 与 dK，回到 dW_Q、dW_K、dW_V 与三条路径相加的 dX，最后用中心差分核对解析梯度、走一步 SGD 并调学习率 η（默认例子 η = 0.5 时 L 从 0.7027 降到 0.2025，η = 1 时反而上升），同时展示 FlashAttention 反向只存每行 LSE 并重算 P。可切换因果 Mask 与双向、选择观察位置；先预测再验证“只有一行有误差时，哪些 V 收到梯度”。只训练这一层，真实模型的 dO 来自后面各层与交叉熵。
 
 默认开启因果 Mask 并观察中间位置 t1“喜欢”，让未来的 t2“学习”被明确排除。三个词块是人为教学切分，不是真实 tokenizer 的输出。关闭 Mask 明确标为双向读取对照。第 3 章的 Post-Norm 主图和第 15 章 GPT-2 的 Pre-Norm 顺序分别说明。单头输出 O 对应书中第 11–12 章 A 的一个头（一片 `[T, d_key]`）。
 
@@ -150,15 +151,15 @@ P1 采用 `#lab=` v1 状态，记录主题、输入、全部配置、步骤、�
 ## 已实现的范围
 
 - Vite + TypeScript + React，KaTeX 排版，原生 SVG 与矩阵表格，无模型服务。
-- `/attention` 单头计算：X 投影 → 点积与缩放 → Mask → 行 Softmax → 加权输出；多头：投影、view、transpose、各头 Attention、Concatenate 与 Wo，支持 1、2、4 个头与投影后 K 干预；交叉注意力：Q 来自解码器、K/V 来自编码器的非方阵打分，源句 PAD 屏蔽，与双向自注意力的等价核对。
+- `/attention` 单头计算：X 投影 → 点积与缩放 → Mask → 行 Softmax → 加权输出；多头：投影、view、transpose、各头 Attention、Concatenate 与 Wo，支持 1、2、4 个头与投影后 K 干预；交叉注意力：Q 来自解码器、K/V 来自编码器的非方阵打分，源句 PAD 屏蔽，与双向自注意力的等价核对；反向传播：dO → dV/dP → dS → dQ/dK → dW 与 dX，中心差分核对、一步 SGD 与 FlashAttention 的 LSE 重算。
 - `/position` 位置编码：位置盲、正弦表、加法、RoPE 旋转与相对位置、ALiBi，以及三处对照。
 - `/inference-cache` 训练、生成与缓存：两层玩具解码器上的训练并行、无缓存基线、Prefill、Decode、缓存与重算对照，改动前缀或滑动窗口后哪些缓存失效，以及批量推理时 PAD 的补齐方向、padding mask 与位置编号。
 - `/kv-architectures` KV 架构对照：缓存字节账本、MHA/GQA/MQA 的 K/V 头共享与等价核对、MLA 的低秩压缩、解耦 RoPE 与矩阵吸收、真实规模对照。
 - `/moe` MoE 与专家并行：Router、Top-K 门控、两层专家 FFN、加权合并、负载与参数（含共享专家、容量丢弃与辅助损失）、跨设备激活通信。
 - `/flash-attention` FlashAttention：完整基线、分块读取、Online Softmax 的 m/l/a 累积与重缩放、逐行等价核对、中间存储与读写账本。
 - 播放、暂停、前进、后退、跳步、速度、从头看与恢复默认示例；修改参数会暂停播放并按新输入重算。
-- 先预测再验证：只改 V（单头）、只改一个头的 K（多头）、同时平移 RoPE 位置、比较 ALiBi 斜率、只改训练输入 x_j、改前缀后哪些缓存失效、KV 头数是否改变打分次数、不解耦 RoPE 时吸收在哪些位置正确、改变分块大小是否改变 Attention 输出、改源句还是目标的一行（交叉注意力）、批量补齐后的结果是否与单独计算一致。
-- 分享链接：Attention 使用 v4 状态（兼容 v1–v3 链接：v1、v2 的多头部分与 v1–v3 的交叉注意力部分从默认示例开始），P0 其他实验分别使用 `#pos=`、`#inf=`（v2，v1 链接的 Padding 设置取默认）、`#kv=`、`#moe=`、`#flash=`；P1 使用带主题标识的 `#lab=` v1 状态。全部校验版本、结构、范围和长度，坏链接恢复默认示例。
+- 先预测再验证：只改 V（单头）、只改一个头的 K（多头）、同时平移 RoPE 位置、比较 ALiBi 斜率、只改训练输入 x_j、改前缀后哪些缓存失效、KV 头数是否改变打分次数、不解耦 RoPE 时吸收在哪些位置正确、改变分块大小是否改变 Attention 输出、改源句还是目标的一行（交叉注意力）、只有一行有误差时哪些 V 收到梯度（反向传播）、批量补齐后的结果是否与单独计算一致。
+- 分享链接：Attention 使用 v5 状态（兼容 v1–v4 链接：v1、v2 的多头部分、v1–v3 的交叉注意力部分与 v1–v4 的反向传播部分从默认示例开始），P0 其他实验分别使用 `#pos=`、`#inf=`（v2，v1 链接的 Padding 设置取默认）、`#kv=`、`#moe=`、`#flash=`；P1 使用带主题标识的 `#lab=` v1 状态。全部校验版本、结构、范围和长度，坏链接恢复默认示例。
 - 主题延迟加载、后台暂停、键盘控件、四阶段顺序目录、相邻实验入口、窄屏布局与减少动态效果支持。
 
 左侧目录共 27 个入口，都可计算：P0 六个主题、P1 八组主题，以及下面十三个补充实验。
@@ -182,7 +183,7 @@ P1 采用 `#lab=` v1 状态，记录主题、输入、全部配置、步骤、�
 
 26 条按概念组织的知识笔记（解释与边界）放在对应实验的“进一步理解”中，页面归属见 `src/content/experimentLinks.ts`，例如第 1–2 章的发展简史与“GPT、参数与上下文”在 `/forward-pass`；旧 `/notes#…` 链接会跳到对应实验。原章节目录 `/chapters` 已移除，旧章节地址的跳转见 [章节导读](docs/chapters.md#路由)。支持中文、英文、德文。
 
-真实 Tokenizer 执行、完整 Transformer 反向训练、模型调用、真实 ToT/Agent 搜索和 GPU 性能测量仍未实现。概念解释、局部计算和真实训练实现分开标注，各页写明自己的简化与适用边界。
+单层 Attention 的反向传播已可逐步计算，但真实 Tokenizer 执行、完整 Transformer 的反向训练、模型调用、真实 ToT/Agent 搜索和 GPU 性能测量仍未实现。概念解释、局部计算和真实训练实现分开标注，各页写明自己的简化与适用边界。
 
 ## 目录
 
@@ -190,7 +191,7 @@ P1 采用 `#lab=` v1 状态，记录主题、输入、全部配置、步骤、�
 src/
   features/intro/       根路径导读：接词演示、流水线、发展时间线、术语与学习路径
   features/chapters/    完整前向回放、后 Transformer 架构导读与旧 /notes 链接的跳转页
-  features/attention/   Attention 实验：架构导读、单头、动手核对、多头、交叉注意力
+  features/attention/   Attention 实验：架构导读、单头、动手核对、多头、交叉注意力、反向传播
   features/linear/      线性变换与几何：网格变形、行列式、点积与复合
   features/bpe/         分词与 BPE：逐次合并、切分新词与查表
   features/position/    位置编码实验：计算链入口图与各步骤组件
@@ -227,9 +228,10 @@ docs/                   数值约定、章节导读、界面语言与 Cloudflare
 - [Attention Is All You Need](https://arxiv.org/abs/1706.03762)：§3.2 Attention（含 §3.2.3 编码器–解码器注意力），§3.5 正弦位置编码。
 - [Hugging Face Transformers · LLM 教程](https://huggingface.co/docs/transformers/llm_tutorial)：批量生成时的补齐方向。
 - [RoFormer（RoPE）](https://arxiv.org/abs/2104.09864)、[ALiBi](https://arxiv.org/abs/2108.12409)。
-- [FlashAttention（NeurIPS 2022）](https://arxiv.org/html/2205.14135v2)：分块、Online Softmax 与 HBM I/O；[作者实现](https://github.com/Dao-AILab/flash-attention)。
+- [FlashAttention（NeurIPS 2022）](https://arxiv.org/html/2205.14135v2)：分块、Online Softmax 与 HBM I/O，附录 B.2 的反向推导；[作者实现](https://github.com/Dao-AILab/flash-attention)。
+- [FlashAttention-2](https://arxiv.org/abs/2307.08691)：§2.2 反向公式与 §3.1.1 只保存 logsumexp。
 
-来源核对：单头部分 2026-11-05；多头与位置编码部分 2026-11-06，对照原书 GitHub 源文件 commit 4a77788；这两次未在线复核论文。训练缓存、KV 架构与 MoE 部分于 2026-11-07 在线核对，具体主源和简化边界见各实验与数学说明。MoE 核对了原书第 30 章、Shazeer 2017、Switch、GShard 及 Transformers 的 Mixtral 路由实现。FlashAttention 于 2026-11-08 核对原书第 21 章、原论文 §2.2、§3.1–3.2 与作者仓库。Padding 一步与交叉注意力于 2026-12-08 核对原书中英文版第 16.5、9.9 节、原论文 §3.2.3 与 Hugging Face LLM 教程；两版 16.5 的补齐方向不同，中文版例子的 PAD 个数与所写 token 数对不上，页面以实际计算为准。说明和图形自行编写，没有复制书中的文本或图片。
+来源核对：单头部分 2026-11-05；多头与位置编码部分 2026-11-06，对照原书 GitHub 源文件 commit 4a77788；这两次未在线复核论文。训练缓存、KV 架构与 MoE 部分于 2026-11-07 在线核对，具体主源和简化边界见各实验与数学说明。MoE 核对了原书第 30 章、Shazeer 2017、Switch、GShard 及 Transformers 的 Mixtral 路由实现。FlashAttention 于 2026-11-08 核对原书第 21 章、原论文 §2.2、§3.1–3.2 与作者仓库。Padding 一步与交叉注意力于 2026-12-08 核对原书中英文版第 16.5、9.9 节、原论文 §3.2.3 与 Hugging Face LLM 教程；两版 16.5 的补齐方向不同，中文版例子的 PAD 个数与所写 token 数对不上，页面以实际计算为准。反向传播一层于 2026-12-08 核对原书中英文版第 15.9 / 15.8、12.7 / 12.8、21.7.2 / 21.4 节与两篇 FlashAttention 论文；中文版 21.7.2 的“反向传播耗时更长”与论文结论不符，15.9.2 的“梯度不会消失”说法过强，页面按论文和英文版修正（见 [数学说明](docs/math.md#反向传播穿过-attention原书第-159127217-节)）。说明和图形自行编写，没有复制书中的文本或图片。
 
 P1 来源于2026-11-08核对 LayerNorm/RMSNorm、Transformer、LoRA/QLoRA、Nucleus Sampling、DPO、PPO作者文档、R1、Longformer、Linear Attention、Infini-attention与Mamba原始资料，以及PyTorch/Transformers/GGUF官方说明；精确链接在各页。修正了原书32.3.4中步长与遗忘方向相反的表述：固定 A<0 时，小Δ更保留旧状态，大Δ使旧状态系数衰减更快。
 

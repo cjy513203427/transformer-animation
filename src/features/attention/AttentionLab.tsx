@@ -14,6 +14,7 @@ import { TransformerOverview } from './TransformerOverview';
 import { AttentionLesson } from './AttentionLesson';
 import { MultiHeadLesson } from './MultiHeadLesson';
 import { CrossAttentionLesson } from './CrossAttentionLesson';
+import { BackwardLesson } from './BackwardLesson';
 import { GuidedAttention } from './GuidedAttention';
 import type { LessonMode } from '../../state/lesson';
 import {
@@ -25,8 +26,10 @@ import {
   W_V,
 } from '../../math/attention';
 import {
+  BACKWARD_STEP_COUNT,
   CROSS_STEP_COUNT,
   HEAD_STEP_COUNT,
+  moveBackwardStep,
   moveCrossStep,
   moveHeadStep,
   moveStep,
@@ -185,6 +188,11 @@ export default function AttentionLab() {
     setState((s) => ({ ...s, cross: { ...s.cross, step } }));
   }
 
+  function jumpBackward(step: number) {
+    setPlaying(false);
+    setState((s) => ({ ...s, backward: { ...s.backward, step } }));
+  }
+
   function switchLesson(lesson: LessonMode) {
     setPlaying(false);
     if (experience === 'offer') {
@@ -241,6 +249,9 @@ export default function AttentionLab() {
     } else if (state.view.lesson === 'cross') {
       if (!playing && state.cross.step === CROSS_STEP_COUNT - 1)
         setState((s) => ({ ...s, cross: { ...s.cross, step: 0 } }));
+    } else if (state.view.lesson === 'backward') {
+      if (!playing && state.backward.step === BACKWARD_STEP_COUNT - 1)
+        setState((s) => ({ ...s, backward: { ...s.backward, step: 0 } }));
     } else if (state.step === STEP_COUNT - 1) setState((s) => ({ ...s, step: 0 }));
     setPlaying((p) => !p);
   }
@@ -255,7 +266,9 @@ export default function AttentionLab() {
             ? moveHeadStep(s, 1)
             : lesson === 'cross'
               ? moveCrossStep(s, 1)
-              : moveStep(s, 1),
+              : lesson === 'backward'
+                ? moveBackwardStep(s, 1)
+                : moveStep(s, 1),
         ),
       (state.view.lesson === 'numbers' ? 1600 : 7000) / state.view.speed,
     );
@@ -266,7 +279,8 @@ export default function AttentionLab() {
     if (
       state.step === STEP_COUNT - 1 &&
       state.view.lesson !== 'heads' &&
-      state.view.lesson !== 'cross'
+      state.view.lesson !== 'cross' &&
+      state.view.lesson !== 'backward'
     )
       setPlaying(false);
   }, [state.step, state.view.lesson]);
@@ -280,6 +294,11 @@ export default function AttentionLab() {
     if (state.cross.step === CROSS_STEP_COUNT - 1 && state.view.lesson === 'cross')
       setPlaying(false);
   }, [state.cross.step, state.view.lesson]);
+
+  useEffect(() => {
+    if (state.backward.step === BACKWARD_STEP_COUNT - 1 && state.view.lesson === 'backward')
+      setPlaying(false);
+  }, [state.backward.step, state.view.lesson]);
 
   useEffect(() => {
     const pause = () => {
@@ -336,7 +355,7 @@ export default function AttentionLab() {
           <h1>{Tx('{#0}：信息怎样在词之间流动', <span>Attention</span>)}</h1>
           <p>
             {T(
-              '一个词怎样“读”到上下文里的其他词？先看 Attention 在整个模型里的位置，再把它拆成 Q、K、V，用三个词、每个词两个数，把整条计算亲手核对一遍；之后再看多头怎样切分与合并，以及翻译模型里 Q 与 K、V 来自两条序列的交叉注意力。第一次来的话，点下面的“跟着做一次”。',
+              '一个词怎样“读”到上下文里的其他词？先看 Attention 在整个模型里的位置，再把它拆成 Q、K、V，用三个词、每个词两个数，把整条计算亲手核对一遍；之后再看多头怎样切分与合并，翻译模型里 Q 与 K、V 来自两条序列的交叉注意力，以及训练时梯度怎样倒着穿过这一层。第一次来的话，点下面的“跟着做一次”。',
             )}
           </p>
         </div>
@@ -414,6 +433,7 @@ export default function AttentionLab() {
                 ['numbers', T('动手核对')],
                 ['heads', T('多头注意力')],
                 ['cross', T('交叉注意力')],
+                ['backward', T('反向传播')],
               ] as const
             ).map(([mode, title]) => (
               <button
@@ -479,6 +499,20 @@ export default function AttentionLab() {
                 setState(next);
               }}
               onJump={jumpCross}
+              playing={playing}
+              onTogglePlay={togglePlay}
+              reducedMotion={reducedMotion}
+              onOpenSingleHead={() => switchLesson('guide')}
+            />
+          )}
+          {state.view.lesson === 'backward' && (
+            <BackwardLesson
+              state={state}
+              onState={(next) => {
+                setPlaying(false);
+                setState(next);
+              }}
+              onJump={jumpBackward}
               playing={playing}
               onTogglePlay={togglePlay}
               reducedMotion={reducedMotion}

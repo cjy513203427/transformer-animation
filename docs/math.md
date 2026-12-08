@@ -89,6 +89,43 @@ W_Q、W_K、W_V 借用单头实验的教学权重（真实模型的交叉注意�
 
 依据：原书第 9.9 节（中英文版，2026-12-08 在线读取）；[Attention Is All You Need §3.2.3](https://arxiv.org/html/1706.03762v7#S3.SS2) 的编码器–解码器注意力。
 
+## 反向传播穿过 Attention（原书第 15.9、12.7、21.7.2 节）
+
+沿用单头实验的 X、W_Q、W_K、W_V 与 Mask 设置，只给这一层接一个教学用平方误差，目标 Y 是固定教学数字：
+
+```text
+L = ½ Σ_{i∈R} ‖O_i − Y_i‖²       R = 三行都有误差，或只有 t_r 一行
+dO = O − Y（R 之外的行为 0）: [T, d_v]
+dV = Pᵀ dO: [T, d_v]              dP = dO Vᵀ: [T, T]
+D_i = Σ_j P_ij dP_ij = dO_i · O_i  每行一个数
+dS = P ∘ (dP − D): [T, T]         每行之和为 0
+dQ = dS K / √d_k: [T, d_k]        dK = dSᵀ Q / √d_k: [T, d_k]
+dW_Q = Xᵀ dQ，dW_K = Xᵀ dK，dW_V = Xᵀ dV: [D, d]
+dX = dQ W_Qᵀ + dK W_Kᵀ + dV W_Vᵀ: [T, D]
+```
+
+- dS 一行只依赖同一行的 P 与 dP：Softmax 的雅可比是 diag(p) − ppᵀ，乘上 dP 就是 p ∘ (dP − p·dP)。给 dP 的一整行加同一个常数，dS 不变。
+- 被 Mask 的格子 P = 0，所以 dS = 0，dQ、dK 不经过它；但 dP = dO Vᵀ 在这些格子仍有数值，页面特意显示这一点。
+- D_i = dO_i · O_i 由 O = PV 直接得到，不需要整行 dP；FlashAttention 反向用的正是这个等式。
+- 只有 t_r 一行有误差时：dV 的非零行是 t_r 能看到的那些 Key 行；dQ 只有第 r 行可能非零；因果 Mask 下 t0 只看自己，权重恒为 1，dS 整行为 0，所以 dQ、dK 全为 0，dV 只有第 0 行。
+- 默认例子（因果、三行都有误差）L = 0.7027；一步 SGD（W ← W − η dW）在 η = 0.5 时降到 0.2025，η = 1 时升到 0.8914。双向时 L = 2.2533。
+
+**FlashAttention 反向的重算**：前向只为每行保存 LSE_i = m_i + log Σ_j exp(S_ij − m_i)（FlashAttention-2 的写法；第一版保存 m 与 ℓ），反向用 P_ij = exp(S_ij − LSE_i) 重算 P，不存 [T, T] 的 P。页面把重算的 P 与原 P 逐项比较（float64 下差值在 1e-16 量级）。
+
+**验证**：`src/math/backward.test.ts` 对因果与双向、每种误差行，用中心差分（h = 1e-6）核对 dW_Q、dW_K、dW_V 与 dX，误差 < 1e-8，并用另一组输入和参数重复；用完整雅可比核对 dS；独立计算 dV = PᵀdO、dP = dOVᵀ；D 的两种算法一致；被屏蔽格子 dP ≠ 0 而 dS = 0；单行误差时各梯度的非零行；重算的 P 与原 P 差 < 1e-15；小步长 SGD 降低损失、默认例子 η = 1 损失上升；SGD 不改动输入。
+
+与原书对照：
+
+- 第 15.9 节只画出梯度从输出流回各层的方向，第 12.7 节讲“每次调准一点点”，都没有展开 Attention 内部；本页按 FlashAttention 论文附录 B.2 补全推导。
+- 中文版 21.7.2 写“反向传播耗时更长”。FlashAttention 论文的结论是重算让 FLOPs 增加，但 HBM 读写减少，反向仍比标准实现快；页面按论文表述。
+- 中文版 15.9.2 说残差连接让梯度“不会消失”。残差只是多一条直通路径，不保证梯度不消失或不爆炸（英文版 §15.3.2 也这样写）。
+- 英文、德文页面的小节号按英文版：15.9 → §15.8，12.7 → §12.8，21.7.2 → §21.4。
+- FlashAttention-2 论文 §2.2 印出的 dK = Q dSᵀ 与其算法 2 第 16 行的 dSᵀQ 不一致，按形状应为 dSᵀQ，本页采用后者。
+
+本页不训练完整 Transformer：dO 由教学损失直接给出，真实模型的 dO 来自后续各层与最后的交叉熵；dX 只算到这一层的输入，不继续传过残差、LayerNorm 与 Embedding。
+
+依据（2026-12-08 在线核对）：原书中英文版第 15.9 / 15.8、12.7 / 12.8、21.7.2 / 21.4 节；[FlashAttention](https://arxiv.org/abs/2205.14135) 附录 B.2 式 3–6 与算法 4；[FlashAttention-2](https://arxiv.org/abs/2307.08691) §2.2、§3.1.1 与算法 2。
+
 ## 位置编码（原书第 5、14、25 章）
 
 位置从 0 开始编号；所有向量为行向量。

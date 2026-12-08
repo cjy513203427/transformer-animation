@@ -208,7 +208,7 @@ export function fuzzyMatchesText(query: string, text: string): boolean {
 
 const TOPIC_ALIASES: Record<TopicId, string> = {
   attention:
-    'attention self-attention scaled dot product qkv multi-head mha cross-attention encoder-decoder 注意力 点积 多头 权重 交叉注意力 编码器 解码器',
+    'attention self-attention scaled dot product qkv multi-head mha cross-attention encoder-decoder backpropagation backward gradient 注意力 点积 多头 权重 交叉注意力 编码器 解码器 反向传播 梯度',
   linear:
     'linear transform matrix multiplication geometry determinant dot product 2d shear rotate 矩阵乘法 线性变换 几何 行列式 剪切 旋转 点积',
   bpe: 'tokenization tokenizer bpe subword byte utf-8 embedding vocab 分词 词表 字节 嵌入',

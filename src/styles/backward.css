@@ -1,0 +1,140 @@
+/* 反向传播：前向是灰色箭头，梯度是反向的红色箭头；线型、文字与颜色共同区分状态。 */
+.backward-diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 600px;
+  margin: 0 auto;
+}
+.bw-node rect {
+  fill: #f2eee7;
+  stroke: #a89f92;
+  stroke-width: 1.4;
+}
+.bw-reached rect {
+  fill: #f6e3dc;
+  stroke: #9e3c28;
+}
+.bw-current rect {
+  stroke-width: 2.8;
+}
+.bw-node-name {
+  font:
+    600 15px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+  fill: #1e1b18;
+}
+.bw-node-shape {
+  font:
+    500 10px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+  fill: #5d574d;
+}
+.bw-edge line {
+  stroke-linecap: round;
+}
+.bw-pending line {
+  stroke: #a89f92;
+  stroke-width: 1.4;
+}
+.bw-done line {
+  stroke: #9e3c28;
+  stroke-width: 1.6;
+  opacity: 0.55;
+}
+.bw-active line {
+  stroke: #9e3c28;
+  stroke-width: 3.4;
+  stroke-dasharray: 8 4;
+}
+.bw-arrow-forward {
+  fill: #a89f92;
+}
+.bw-arrow-backward {
+  fill: #9e3c28;
+}
+.bw-edge-label {
+  font:
+    600 11px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+  fill: #5d574d;
+  paint-order: stroke;
+  stroke: #fbf8f2;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.bw-done .bw-edge-label,
+.bw-active .bw-edge-label {
+  fill: #7f2d1c;
+}
+.bw-active .bw-edge-label {
+  font-size: 13px;
+}
+.bw-legend text {
+  font-size: 11px;
+  fill: #5d574d;
+}
+.bw-legend-forward {
+  stroke: #a89f92;
+  stroke-width: 1.4;
+}
+.bw-legend-backward {
+  stroke: #9e3c28;
+  stroke-width: 3.4;
+  stroke-dasharray: 8 4;
+}
+.bw-caption {
+  font-size: 12px;
+  fill: #4a433b;
+}
+.backward-matrices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.backward-table {
+  width: 100%;
+  margin-top: 14px;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+.backward-table th,
+.backward-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e4ded3;
+  text-align: left;
+  vertical-align: top;
+  /* .main-content 全局 overflow-wrap: anywhere 会把数字拆成 0. / 70 / 7；表格改由外层横向滚动。 */
+  overflow-wrap: normal;
+}
+.backward-table td {
+  font-family: 'IBM Plex Mono', Consolas, monospace;
+  white-space: nowrap;
+}
+.backward-table th[scope='row'] {
+  white-space: nowrap;
+}
+.backward-table tfoot td,
+.backward-table tfoot th {
+  border-bottom: 0;
+  font-weight: 600;
+}
+.backward-table .lesson-muted-row {
+  color: #8a8478;
+}
+.backward-table-wrap {
+  overflow-x: auto;
+}
+.backward-eta {
+  margin-top: 16px;
+}
+.backward-eta input[type='range'] {
+  width: 100%;
+}
+.backward-experiment .exp-segment {
+  margin-top: 10px;
+}

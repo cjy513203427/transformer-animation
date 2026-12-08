@@ -53,7 +53,7 @@ const TOPIC_DEFINITIONS: Omit<Topic, 'number'>[] = [
     group: 'foundation',
     href: '/attention',
     title: T('跟图理解 Attention'),
-    subtitle: T('单头、多头与交叉注意力'),
+    subtitle: T('单头、多头、交叉注意力与反向传播'),
   },
   {
     id: 'linear',
