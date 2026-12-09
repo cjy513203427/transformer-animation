@@ -33,6 +33,8 @@ export function niceTicks(min: number, max: number, count = 5) {
 function spread(values: number[], gap: number, low: number, high: number) {
   const order = values.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v),
     placed = order.map((o) => o.v);
+  // Clamp to the floor before pushing apart, so raising the first label keeps the gap below it.
+  if (placed.length) placed[0] = Math.max(placed[0], low);
   for (let k = 1; k < placed.length; k++) placed[k] = Math.max(placed[k], placed[k - 1] + gap);
   for (let k = placed.length - 1; k >= 0; k--) {
     placed[k] = Math.min(placed[k], k === placed.length - 1 ? high : placed[k + 1] - gap);

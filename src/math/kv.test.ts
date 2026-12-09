@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compareConversions,
+  convertHeads,
+  headDeviation,
   coupledRopeRows,
   D_HEAD,
   D_LATENT,
@@ -146,6 +149,32 @@ describe('MHA / GQA / MQA', () => {
     });
   });
 
+  it('从 MHA 改造：组内取平均让 K、V 与原各头的平方差和最小，取第一个头只是其中一个候选', () => {
+    for (const g of KV_OPTIONS) {
+      const [mean, first, random] = compareConversions(X, MHA_WEIGHTS, g);
+      expect(mean.deviation).toBeLessThanOrEqual(first.deviation + TOL);
+      expect(mean.deviation).toBeLessThanOrEqual(random.deviation + TOL);
+      // The mean is the least-squares point: nudging it in any direction only adds deviation.
+      const wk = convertHeads(MHA_WEIGHTS.wk, Q_HEADS, g, D_HEAD, 'mean', 0);
+      const base = headDeviation(X, MHA_WEIGHTS.wk, wk, Q_HEADS, g, D_HEAD);
+      for (let seed = 1; seed <= 20; seed++) {
+        const nudge = convertHeads(MHA_WEIGHTS.wk, Q_HEADS, g, D_HEAD, 'random', seed);
+        const moved = wk.map((row, i) => row.map((v, j) => v + 0.1 * nudge[i][j]));
+        expect(headDeviation(X, MHA_WEIGHTS.wk, moved, Q_HEADS, g, D_HEAD)).toBeGreaterThanOrEqual(
+          base - TOL,
+        );
+      }
+    }
+    // G = H is MHA itself: averaging or picking one head of a one-head group changes nothing.
+    const [mean, first] = compareConversions(X, MHA_WEIGHTS, Q_HEADS);
+    expect(mean.deviation).toBeLessThan(TOL);
+    expect(first.outputDiff).toBeLessThan(TOL);
+    // Picking the first head copies its columns: with G = 2, group 1 (Q2, Q3) takes head 2.
+    const first2 = convertHeads(MHA_WEIGHTS.wk, Q_HEADS, 2, D_HEAD, 'first', 0);
+    expect(first2.map((row) => row.slice(2, 4))).toEqual(
+      MHA_WEIGHTS.wk.map((row) => row.slice(4, 6)),
+    );
+  });
   it('同组的 Q 头读同一份 K，但各自的权重可以不同', () => {
     const r = groupedAttention(X, MHA_WEIGHTS, 2);
     expect(maxDiff(r.probs[0], r.probs[1])).toBeGreaterThan(1e-6);

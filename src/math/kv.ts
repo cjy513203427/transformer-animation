@@ -152,6 +152,85 @@ export function poolHeads(weights: Matrix, qHeads: number, kvHeads: number, dHea
   );
 }
 
+/** Starting points for the shared K/V projections when an MHA checkpoint becomes GQA. */
+export const KV_INITS = ['mean', 'first', 'random'] as const;
+export type KVInit = (typeof KV_INITS)[number];
+
+/**
+ * Shared K or V projection for `kvHeads` groups: the group mean (what the GQA paper uses), the
+ * first head of each group, or fresh seeded values (the two alternatives in the paper's ablation).
+ */
+export function convertHeads(
+  weights: Matrix,
+  qHeads: number,
+  kvHeads: number,
+  dHead: number,
+  init: KVInit,
+  seed: number,
+): Matrix {
+  const size = qHeads / kvHeads;
+  if (!Number.isInteger(size)) throw new Error('Q 头数必须能被 KV 头数整除。');
+  if (init === 'mean') return poolHeads(weights, qHeads, kvHeads, dHead);
+  if (init === 'random') return seeded(weights.length, kvHeads * dHead, seed);
+  return weights.map((row) =>
+    Array.from({ length: kvHeads * dHead }, (_, c) => {
+      const group = Math.floor(c / dHead);
+      return row[group * size * dHead + (c % dHead)];
+    }),
+  );
+}
+
+/**
+ * Σ over query heads h of ‖X W_shared(g(h)) − X W_h‖²: how far the shared K (or V) of each group
+ * is from what every original head computed on these inputs. The group mean minimizes it.
+ */
+export function headDeviation(
+  x: Matrix,
+  original: Matrix,
+  shared: Matrix,
+  qHeads: number,
+  kvHeads: number,
+  dHead: number,
+): number {
+  const before = matmul(x, original);
+  const after = matmul(x, shared);
+  let total = 0;
+  for (let h = 0; h < qHeads; h++) {
+    const g = groupOf(h, qHeads, kvHeads);
+    for (let t = 0; t < x.length; t++)
+      for (let d = 0; d < dHead; d++)
+        total += (after[t][g * dHead + d] - before[t][h * dHead + d]) ** 2;
+  }
+  return total;
+}
+
+export interface Conversion {
+  init: KVInit;
+  /** headDeviation of K plus that of V. */
+  deviation: number;
+  /** Largest |O − O_MHA| over all positions and dimensions. */
+  outputDiff: number;
+}
+
+/** Compare the three starting points against the original MHA output, before any uptraining. */
+export function compareConversions(x: Matrix, w: MHAWeights, kvHeads: number): Conversion[] {
+  const mha = groupedAttention(x, w, Q_HEADS).output;
+  return KV_INITS.map((init) => {
+    const wk = convertHeads(w.wk, Q_HEADS, kvHeads, D_HEAD, init, 131);
+    const wv = convertHeads(w.wv, Q_HEADS, kvHeads, D_HEAD, init, 137);
+    const output = groupedAttention(x, w, kvHeads, true, init).output;
+    return {
+      init,
+      deviation:
+        headDeviation(x, w.wk, wk, Q_HEADS, kvHeads, D_HEAD) +
+        headDeviation(x, w.wv, wv, Q_HEADS, kvHeads, D_HEAD),
+      outputDiff: Math.max(
+        ...output.flatMap((row, t) => row.map((v, d) => Math.abs(v - mha[t][d]))),
+      ),
+    };
+  });
+}
+
 export interface GroupedResult {
   kvHeads: number;
   q: Matrix[];
@@ -173,9 +252,10 @@ export function groupedAttention(
   w: MHAWeights,
   kvHeads: number,
   causal = true,
+  init: KVInit = 'mean',
 ): GroupedResult {
-  const wk = poolHeads(w.wk, Q_HEADS, kvHeads, D_HEAD);
-  const wv = poolHeads(w.wv, Q_HEADS, kvHeads, D_HEAD);
+  const wk = convertHeads(w.wk, Q_HEADS, kvHeads, D_HEAD, init, 131);
+  const wv = convertHeads(w.wv, Q_HEADS, kvHeads, D_HEAD, init, 137);
   const qAll = matmul(x, w.wq);
   const kAll = matmul(x, wk);
   const vAll = matmul(x, wv);

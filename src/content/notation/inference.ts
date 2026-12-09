@@ -55,6 +55,18 @@ const terms = {
     T('第 i 格的位置编号：等于它前面真实 token 的个数，PAD 不计数。'),
   ],
   slots: ['i,j', T('同一行里的格子序号，从 0 开始；i 是 Query 所在的格，j 是 Key 所在的格。')],
+  kept: [
+    'S,B,o_S,p_j',
+    T(
+      'S 是留在缓存里的位置集合，最多 B 个；o_S 是新 Query 只读 S 时的输出，pⱼ 是在 S 内重新归一化的权重。',
+    ),
+  ],
+  quantizer: [
+    'x,\\hat x,z,s,b',
+    T(
+      'x 是一组里的原值，x̂ 是还原值；z 是这组的最小值（零点），s 是刻度，b 是每个数的位数。同一组共用一个 z 和 s。',
+    ),
+  ],
 } satisfies Record<string, FormulaSymbol>;
 
 /** One local glossary for each calculation step, in the same order as the lesson. */
@@ -66,4 +78,6 @@ export const inferenceSymbols = createNotation(terms, [
   ['count'],
   ['invalidation', 'function'],
   ['combinedMask', 'realFlag', 'positionId', 'slots', 'sum'],
+  ['kept', 'dimension'],
+  ['quantizer'],
 ]);

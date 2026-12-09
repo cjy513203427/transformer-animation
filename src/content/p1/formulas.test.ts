@@ -11,6 +11,7 @@ import ssm from './ssm';
 import optimizer from './optimizer';
 import context from './context';
 import scaling from './scaling';
+import testTime from './testTime';
 import { explain, inputRange, lessonContext, type TopicDefinition } from './types';
 import { initialLabState } from '../../state/p1';
 import { BOOK_URL } from '../book';
@@ -27,6 +28,7 @@ const topics: TopicDefinition[] = [
   optimizer,
   context,
   scaling,
+  testTime,
 ];
 const BARE_CONTROL_WORD =
   /(^|[^\\a-zA-Z])(sqrt|frac|mathrm|theta|omega|times|cdot|operatorname|sum|ldots|alpha|sigma|epsilon|phi|Delta)(?![a-zA-Z])/;
@@ -41,9 +43,10 @@ function checkProse(text: string, where: string) {
   }
 }
 
-it('P1 的48步公式都可严格解析，每组都有来源、边界与完整步骤', () => {
+it('P1 每一步的公式都可严格解析，每组都有来源、边界与 6 到 8 个步骤', () => {
   for (const topic of topics) {
-    expect(topic.steps.length).toBe(6);
+    expect(topic.steps.length).toBeGreaterThanOrEqual(6);
+    expect(topic.steps.length).toBeLessThanOrEqual(8);
     expect(topic.sources.length).toBeGreaterThan(0);
     expect(topic.limits.length).toBeGreaterThan(0);
     for (const step of topic.steps)

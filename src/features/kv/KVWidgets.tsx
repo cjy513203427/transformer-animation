@@ -3,7 +3,10 @@ import { Prediction, PredictionResult, Segment } from '../../components/Controls
 import { Tex } from '../../components/Tex';
 import { formatNumber as fmt } from '../../math/attention';
 import {
+  compareConversions,
   coupledRopeRows,
+  KV_INITS,
+  type KVInit,
   D_HEAD,
   D_LATENT,
   D_MODEL,
@@ -355,7 +358,92 @@ export function GroupWidget({ state, onChange }: WidgetProps) {
           diffText(diff),
         )}
       </p>
+      <ConversionCheck kvHeads={kvHeads} />
     </div>
+  );
+}
+
+const INIT_LABELS: Record<KVInit, string> = {
+  mean: T('组内取平均'),
+  first: T('取组内第一个头'),
+  random: T('随机初始化'),
+};
+const INIT_OPTIONS = KV_INITS.map((value) => ({ value, label: INIT_LABELS[value] }));
+
+/**
+ * Turning an MHA checkpoint into GQA (book 23.5, GQA paper §2.1): compare the three starting
+ * points for the shared K/V projections before any uptraining. The learner predicts which one
+ * stays closest to the original heads, then checks the computed deviations.
+ */
+function ConversionCheck({ kvHeads }: { kvHeads: KVHeads }) {
+  const [choice, setChoice] = useState<KVInit | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const rows = compareConversions(X, MHA_WEIGHTS, kvHeads);
+  const least = Math.min(...rows.map((r) => r.deviation));
+  /** Ties count: with G = 4 the mean and the first head are both exactly the original. */
+  const holds = (init: KVInit) => rows.find((r) => r.init === init)!.deviation <= least + 1e-12;
+  const [mean, first, random] = rows;
+  return (
+    <>
+      <strong className="exp-notes-title">
+        {T('从 MHA 检查点改成 GQA：共享的 K/V 投影从哪来')}
+      </strong>
+      <p className="exp-caption">
+        {Tx(
+          '已经训练好的 MHA 模型想改成 {#0}，每组只能留一份 K/V 投影。论文试了三种起点，再用约 5% 的原预训练算力继续训练（uptraining）。下表只比较继续训练之前的起点：同一份输入下，K、V 与原来各头相差多少，输出与原 MHA 相差多少。',
+          kindOf(kvHeads, Q_HEADS),
+        )}
+      </p>
+      <div className="exp-table-wrap">
+        <table className="exp-table" aria-label={T('三种起点与原 MHA 的差距')}>
+          <thead>
+            <tr>
+              <th>{T('起点')}</th>
+              <th>{T('K、V 与原各头的平方差和')}</th>
+              <th>{T('输出与 MHA 的最大差')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.init} className={r.init === 'mean' ? 'exp-new-row' : undefined}>
+                <th scope="row">{INIT_LABELS[r.init]}</th>
+                <td>{revealed ? fmt(r.deviation) : '?'}</td>
+                <td>{revealed ? fmt(r.outputDiff) : '?'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Prediction
+        question={T('三种起点里，哪种的 K、V 离原来各头最近？')}
+        options={INIT_OPTIONS}
+        choice={choice}
+        onChoose={setChoice}
+      />
+      <div className="exp-actions">
+        <button className="button primary" disabled={revealed} onClick={() => setRevealed(true)}>
+          {T('核对三种起点 →')}
+        </button>
+      </div>
+      {revealed && (
+        <p className="exp-verdict ok" role="status">
+          {kvHeads === Q_HEADS
+            ? T(
+                'G = 4 就是 MHA 本身：每组只有一个头，取平均和取第一个头都原样保留它，差为 0；只有随机初始化丢掉了原来的 K、V。',
+              )
+            : Tx(
+                '取平均的平方差和最小（{#0}）：同组各头的平均，正是离它们平方距离之和最小的那个矩阵；取第一个头是 {#1}，随机初始化是 {#2}。输出差没有这样的保证，因为 Softmax 是非线性的。论文在继续训练之后比较效果，也是取平均好于取第一个头，好于随机初始化。',
+                fmt(mean.deviation),
+                fmt(first.deviation),
+                fmt(random.deviation),
+              )}
+          <PredictionResult
+            label={choice && INIT_LABELS[choice]}
+            holds={choice !== null && holds(choice)}
+          />
+        </p>
+      )}
+    </>
   );
 }
 

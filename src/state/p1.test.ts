@@ -11,6 +11,7 @@ import ssm from '../content/p1/ssm';
 import optimizer from '../content/p1/optimizer';
 import context from '../content/p1/context';
 import scaling from '../content/p1/scaling';
+import testTime from '../content/p1/testTime';
 import * as learning from '../content/p1/learning';
 import type { TopicDefinition } from '../content/p1/types';
 const topics: TopicDefinition[] = [
@@ -25,6 +26,7 @@ const topics: TopicDefinition[] = [
   optimizer,
   context,
   scaling,
+  testTime,
   ...Object.values(learning),
 ];
 describe('P1 可分享状态与完整计算', () => {
@@ -68,7 +70,7 @@ describe('P1 可分享状态与完整计算', () => {
       expect(restoreLabState(normalization, hash).state).toEqual(state);
     for (const patch of [
       { version: 2 },
-      { step: 6 },
+      { step: normalization.steps.length },
       { seed: 0 },
       { input: [NaN, 0, 0, 0] },
       { input: [1, 2] },
@@ -77,6 +79,13 @@ describe('P1 可分享状态与完整计算', () => {
       { view: { explanations: 'yes', speed: 1 } },
     ])
       expect(validateLabState(normalization, { ...state, ...patch })).toBeNull();
+  });
+  it('后来新增的字段在旧链接里缺失时取默认值，链接仍然有效；给出的越界值仍被拒绝', () => {
+    const state = initialLabState(decoding),
+      { penalty, presence, frequency, alpha, ...older } = state.config;
+    expect([penalty, presence, frequency, alpha]).toEqual([1.2, 0, 0, 0.6]);
+    expect(validateLabState(decoding, { ...state, config: older })).toEqual(state);
+    expect(validateLabState(decoding, { ...state, config: { ...older, penalty: 3 } })).toBeNull();
   });
   it('分享白名单不包含笔记或待执行预测', () => {
     const state = initialLabState(normalization),

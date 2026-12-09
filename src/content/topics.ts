@@ -23,6 +23,7 @@ export type TopicId =
   | 'prompt-chain'
   | 'prompt-vote'
   | 'prompt-search'
+  | 'test-time'
   | 'budget'
   | 'scaling'
   | 'optimizer'
@@ -122,6 +123,7 @@ const TOPIC_DEFINITIONS: Omit<Topic, 'number'>[] = [
   { id:'prompt-chain', group:'generation', href:'/prompt-engineering', title:T('提示链与核对'), subtitle:T('提取、计算、核对与输出') },
   { id:'prompt-vote', group:'generation', href:'/prompt-voting', title:T('答案投票'), subtitle:T('Self-Consistency 与独立验证') },
   { id:'prompt-search', group:'generation', href:'/prompt-search', title:T('思路搜索'), subtitle:T('展开、检查与回退') },
+  { id:'test-time', group:'generation', href:'/test-time-compute', title:T('测试时计算'), subtitle:T('多采样、投票、核对器与 token 预算') },
   { id:'context', group:'architecture', href:'/context-extension', title:T('上下文扩展'), subtitle:T('PI、NTK-aware 与 YaRN') },
   { id:'memory', group:'architecture', href:'/attention-variants', title:T('稀疏与压缩记忆'), subtitle:T('Sparse、Linear 与 Infini-attention') },
   {

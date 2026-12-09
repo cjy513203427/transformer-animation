@@ -65,7 +65,8 @@ export interface TopicDefinition {
     | 'prompt-search'
     | 'optimizer'
     | 'context'
-    | 'scaling';
+    | 'scaling'
+    | 'test-time';
   path: string;
   title: string;
   chapter: string;

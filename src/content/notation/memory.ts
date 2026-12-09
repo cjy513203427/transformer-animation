@@ -34,6 +34,12 @@ const terms = {
     ),
   ],
   featureMap: ['\\phi(K),V', T('φ(K) 是对 Key 矩阵逐元素做特征映射，V 是对应的 Value 矩阵。')],
+  reach: [
+    'R(L),N,L,w',
+    T(
+      'R(L) 是叠 L 层之后最后一个位置能间接看到的位置数（含自身）；N 是序列长度；w 是因果窗口宽度，含当前位置。',
+    ),
+  ],
 } satisfies Record<string, FormulaSymbol>;
 
 /** One local glossary for each calculation step, in the same order as the lesson. */
@@ -44,4 +50,5 @@ export const memorySymbols = createNotation(terms, [
   ['state', 'vectors', 'kernel', 'transpose'],
   ['mixing'],
   ['update', 'featureMap', 'transpose'],
+  ['reach'],
 ]);

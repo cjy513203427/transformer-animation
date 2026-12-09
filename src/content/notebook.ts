@@ -47,6 +47,32 @@ export const KNOWLEDGE_NOTES: KnowledgeNote[] = [
     recall: T('解释参数、激活、上下文和缓存各保存什么，并说明聊天历史为什么会影响输出。'),
   },
   {
+    id: 'bigram',
+    group: 'foundations',
+    chapters: ['02'],
+    topics: ['forward', 'decoding'],
+    sources: ['slp3'],
+    title: T('Bigram：只看前一个 token 的计数模型'),
+    question: T('只数“谁后面跟着谁”，能做出一个语言模型吗？'),
+    body: [
+      T(
+        'Bigram 假设下一个 token 只取决于前一个：P(wₙ | wₙ₋₁) = C(wₙ₋₁ wₙ) / C(wₙ₋₁)。统计相邻对出现的次数，再按前一个 token 出现的次数归一化，这就是最大似然估计。表的每一行是一个前缀对应的下一 token 分布；生成时按行采样，把采到的 token 当作新的前一个 token。',
+      ),
+      T(
+        '计数表有三个局限：表有 V² 格，词表 5 万时约 25 亿格，绝大多数是 0；训练语料里没出现过的组合概率为 0，需要平滑；前一个 token 之前的信息全被丢掉。神经语言模型用参数从整个可见前缀算出分布；交叉熵训练同样是在做条件概率的最大似然，但相近的前缀可以共享参数，不必逐格计数。',
+      ),
+    ],
+    example: T(
+      '语料 a b a c a b：a 后面跟过 3 次，其中 b 两次、c 一次，所以 P(b|a)=2/3，P(c|a)=1/3；b 后面只跟过 a，P(a|b)=1。句子 c b 从没出现过，P(b|c)=0。',
+    ),
+    boundary: T(
+      '原书第 2.2 节用文字频率说明语言模型的统计来源，例子以更长的前缀为条件，没有用 bigram 这个词；这里的计数表是最简单的教学情形。真实 LLM 不存计数表，也不只看前一个 token。',
+    ),
+    recall: T(
+      '用一句五六个词的语料手算 bigram 表，说明 0 概率从哪来，以及神经网络替换了表格的哪一部分。',
+    ),
+  },
+  {
     id: 'tokenization',
     group: 'foundations',
     chapters: ['04'],
@@ -141,6 +167,30 @@ export const KNOWLEDGE_NOTES: KnowledgeNote[] = [
     recall: T('分别说明 Norm 的统计轴、Softmax 的候选轴、FFN 的非线性与残差的直连路径。'),
   },
   {
+    id: 'swiglu',
+    group: 'foundations',
+    chapters: ['07'],
+    topics: ['ffn', 'budget'],
+    sources: ['swiglu', 'llama'],
+    title: T('SwiGLU：带门控的 FFN 与 2/3 宽度'),
+    question: T('Llama 的 FFN 为什么有三个矩阵，中间维度又为什么是 11008？'),
+    body: [
+      T(
+        '普通 FFN 是 φ(xW₁)W₂，两个矩阵。SwiGLU 把第一步拆成两路：FFN_SwiGLU(x) = (Swish(xW) ⊙ xV)W₂，其中 Swish(z) = z·σ(z)。一路经过 Swish，另一路保持线性，两路逐元素相乘后再降维；相乘让每个中间维度的输出由另一路的值调节，这就是“门控”。原论文的 FFN 不带偏置。',
+      ),
+      T(
+        '多了一个矩阵，参数从 2·d·d_ff 变成 3·d·d_ff。为了与普通 FFN 参数持平，论文把 d_ff 缩到原来的 2/3（T5-base 从 3072 改为 2048）。Llama 的参考代码先取 4d 的 2/3，再向上取整到 256 的倍数：d = 4096 时 2/3 × 16384 = 10922.7，取整后是 11008。',
+      ),
+    ],
+    example: T(
+      'd = 4096、d_ff = 11008：SwiGLU FFN 每层 3 × 4096 × 11008 = 135,266,304 个参数；普通 FFN 取 d_ff = 16384（4d）时是 2 × 4096 × 16384 = 134,217,728，两者接近。',
+    ),
+    boundary: T(
+      '论文的结论是门控变体在其实验设置下困惑度更低，作者也明说没有给出机制解释。原书中文版 7.7.3、英文版 7.8.1 给出了 Llama 的维度，但没有写公式。',
+    ),
+    recall: T('说出 SwiGLU 的三个矩阵各做什么，再从 4d 推出 11008。'),
+  },
+  {
     id: 'position',
     group: 'foundations',
     chapters: ['05', '14', '25'],
@@ -211,6 +261,58 @@ export const KNOWLEDGE_NOTES: KnowledgeNote[] = [
     recall: T('用一次越过最小值的更新说明方向正确为何仍可能发散。'),
   },
   {
+    id: 'perplexity',
+    group: 'training',
+    chapters: ['19', 'C'],
+    topics: ['training'],
+    sources: ['slp3'],
+    title: T('Perplexity：把平均 loss 换成“等效选项数”'),
+    question: T('loss 2.3 和 perplexity 10，说的是同一件事吗？'),
+    body: [
+      T(
+        '语言模型在一段文本上的平均交叉熵是 L = −(1/N) Σ ln p(wᵢ | 前缀)。Perplexity 定义为整段文本概率的 N 次方根的倒数：PPL = P(w₁…w_N)^(−1/N)，取对数就得到 PPL = exp(L)。用以 2 为底的交叉熵 H 计算时写作 2^H，是同一个数。',
+      ),
+      T(
+        '直觉上，PPL = k 相当于模型平均每一步在 k 个等可能的选项里猜。V 个 token 上的均匀分布 loss 为 ln V，PPL 正好是 V；每步都以概率 1 猜中时 PPL = 1。只有分词器、词表、测试集和 token 计数方式（例如是否计入结束符）都相同时，PPL 才能直接比较；测试集混进训练数据会让 PPL 虚低。',
+      ),
+    ],
+    example: T(
+      '三个 token 的概率依次是 0.5、0.25、0.125：整段概率 1/64，PPL = 64^(1/3) = 4；平均 loss = 2 ln 2 ≈ 1.386，exp 之后也是 4。loss 从 2.0 降到 1.9，PPL 从 7.389 降到 6.686。',
+    ),
+    boundary: T(
+      'PPL 低说明对测试文本的下一个 token 预测得更好，不保证回答正确、有用或安全；换了分词器的模型不能直接比 PPL。原书中文版在 19.3 节写成 exp(loss)，英文版放在附录 C 第 11 问。',
+    ),
+    recall: T(
+      '从“整段概率的 N 次方根的倒数”推出 exp(平均 loss)，并说出两种让 PPL 不能直接比较的情况。',
+    ),
+  },
+  {
+    id: 'overfitting',
+    group: 'training',
+    chapters: ['19', 'C'],
+    topics: ['training', 'optimizer'],
+    sources: ['slp3', 'adamw'],
+    title: T('过拟合：训练 loss 与验证 loss 分开读'),
+    question: T('训练 loss 一直在降，模型就一直在变好吗？'),
+    body: [
+      T(
+        '训练 loss 衡量模型在见过的数据上的表现；验证 loss 用训练时没见过、与目标分布相同的数据估计泛化。两条曲线一起下降，说明模型还在学能迁移的规律；训练 loss 继续下降、验证 loss 停止下降并回升，两者的差距持续拉大，就是典型的过拟合：模型在记训练集里的具体内容。n-gram 也一样，n 越大越能复现训练语料，在新文本上却会碰到更多没见过的组合。',
+      ),
+      T(
+        '常见应对：按验证 loss 保存最好的检查点并提前停止（early stopping），增加或去重数据，weight decay、Dropout，或缩小模型、减少轮数。验证集只用来做选择，不参与梯度更新；反复按测试集调参也会让测试分数偏乐观，所以要另留开发集。在小数据集上训练多轮（例如微调）时，这个差距更值得盯住。',
+      ),
+    ],
+    example: T(
+      '三个检查点的训练 loss 为 2.1、1.6、1.2，验证 loss 为 2.2、1.9、2.0：差距从 0.1、0.3 扩大到 0.8，验证 loss 在第三个检查点回升，提前停止会保留第二个。',
+    ),
+    boundary: T(
+      '一次验证 loss 的回升可能只是噪声，要看趋势，并固定评估集与计算口径；验证 loss 低也不保证下游任务好。原书中文版附录 C 第 23 问把验证 loss“上升或停滞”都算作信号，英文版 19.11 节要求验证 loss 回升；这里以“差距持续扩大且验证 loss 不再下降”为准。',
+    ),
+    recall: T(
+      '画出训练、验证两条 loss 曲线的三种形态（都降、都平、一降一升），各说一个对应的处理办法。',
+    ),
+  },
+  {
     id: 'generation',
     group: 'engineering',
     chapters: ['16', '20', '22', 'B'],
@@ -255,6 +357,32 @@ export const KNOWLEDGE_NOTES: KnowledgeNote[] = [
       '浏览器账本不是 GPU 测量；KV 公式不含模型权重、其他激活与分配器。共享 KV 也不使整个模型同比缩小。',
     ),
     recall: T('分别解释重算减少、中间矩阵减少、KV 头减少，对应哪一种优化。'),
+  },
+  {
+    id: 'flash2',
+    group: 'engineering',
+    chapters: ['21'],
+    topics: ['flash'],
+    sources: ['flash', 'fa2'],
+    title: T('FlashAttention-2：交换内外层循环'),
+    question: T('FlashAttention-2 的数学结果没变，快在哪里？'),
+    body: [
+      T(
+        'FlashAttention 第一版的前向外层遍历 K/V 块，内层遍历 Q 块：每换一个 K/V 块，都要把各 Q 块的部分输出 O、最大值 m 和归一化量 ℓ 从 HBM 读回、更新、再写回。FlashAttention-2 把循环交换：外层遍历 Q 行块，内层遍历 K/V 块，一个 Q 块的 m、ℓ 和 O 全程留在片上，最后只写一次 HBM。',
+      ),
+      T(
+        '按 Q 块切分后，各 Q 块互不依赖，可以分给不同的线程块并行，batch 与头数都小的长序列也能占满 GPU；一个线程块内部也按 Q 分给各 warp，K/V 由各 warp 共享，减少 warp 之间经共享内存的通信。另外，循环中保留没除以 ℓ 的输出，最后只除一次；反向传播只存每行的 logsumexp L = m + log ℓ。在线 Softmax 的数学与第一版相同。',
+      ),
+    ],
+    example: T(
+      'N = 1024、块大小 128，Q 和 K/V 各 8 块，都要算 64 个块对。第一版：Q 块加载 64 次，O、m、ℓ 各读写 64 次；第二版：K/V 块加载 64 次，Q 块 8 次，O 与 L 只写 8 次。',
+    ),
+    boundary: T(
+      '块计数只示意数据怎样移动，不是运行时间；实际加速取决于 GPU、head 维度、因果 Mask 与实现，这里不给倍数。本站 FlashAttention 实验逐行追踪一个 Query 依次读 K/V 块、最后才除以 ℓ，对应第二版的内层循环；原书第 21.5 节只用一句话提到第二版。',
+    ),
+    recall: T(
+      '说出两个版本的内外层循环各遍历什么，并解释为什么交换之后每个 Q 块的累积量只需写回一次。',
+    ),
   },
   {
     id: 'memory',
@@ -514,6 +642,30 @@ export const KNOWLEDGE_NOTES: KnowledgeNote[] = [
     recall: T('分别说明 π_old 与 π_ref 的来源，以及 DPO 为什么不需要单独 RM。'),
   },
   {
+    id: 'ipo-kto',
+    group: 'alignment',
+    chapters: ['29'],
+    topics: ['preference'],
+    sources: ['dpo', 'ipo', 'kto', 'rlaif'],
+    title: T('IPO 与 KTO：DPO 之后的两种偏好目标'),
+    question: T('担心 DPO 过度拉开差距，或手里没有成对偏好时，目标函数怎样改？'),
+    body: [
+      T(
+        '记 h 为 chosen 与 rejected 的 log-ratio 差：h = log(π_θ(y_w)/π_ref(y_w)) − log(π_θ(y_l)/π_ref(y_l))。DPO 的损失是 −log σ(βh)，h 越大损失越小；偏好标签很确定时，它会一直把 h 往大推，参考策略的约束随之变弱。IPO 换成平方损失 (h − 1/(2τ))²，把 h 拉向一个固定目标，超过目标同样受罚。两者都用成对的 chosen/rejected 数据。',
+      ),
+      T(
+        'KTO 不需要成对数据，每条回答只要一个“好/不好”标签。设 r = log(π_θ(y)/π_ref(y))，参考点 z₀ 是当前策略相对参考策略的 KL 估计，不回传梯度：好回答的价值是 λ_D σ(β(r − z₀))，坏回答是 λ_U σ(β(z₀ − r))，损失为 λ_y 减去价值。RLAIF 是另一个维度：它换的是偏好标签的来源，由现成的 LLM 给出偏好，再训练奖励模型做 RL，和 IPO、KTO 不在同一条线上比较。',
+      ),
+    ],
+    example: T(
+      'τ = 0.1 时 IPO 的目标是 h = 5：h = 2 与 h = 8 的损失都是 9。DPO（β = 0.1）在 h = 2 时损失 0.598，h = 8 时降到 0.371，只会继续鼓励拉大差距。',
+    ),
+    boundary: T(
+      '这里只比较公开论文中的目标函数形式；哪种方法效果更好取决于数据、超参数与评估，不是固定排名。原书中文版 29.6 节、英文版 29.5 节只做文字对比，没有给出公式。',
+    ),
+    recall: T('画出 DPO 与 IPO 的损失随 h 变化的形状，并说明 KTO 需要什么样的数据。'),
+  },
+  {
     id: 'alignment-risks',
     group: 'alignment',
     chapters: ['29'],
@@ -730,5 +882,27 @@ export const NOTE_SOURCES: Record<string, [string, string]> = {
     'https://arxiv.org/abs/2203.15556',
   ],
   scaling: ['Scaling Laws for Neural Language Models', 'https://arxiv.org/abs/2001.08361'],
+  slp3: [
+    'Jurafsky & Martin · Speech and Language Processing (3rd ed. draft) · Ch. 3 N-gram Language Models',
+    'https://web.stanford.edu/~jurafsky/slp3/3.pdf',
+  ],
+  fa2: ['FlashAttention-2', 'https://arxiv.org/abs/2307.08691'],
+  swiglu: ['GLU Variants Improve Transformer', 'https://arxiv.org/abs/2002.05202'],
+  llama: [
+    'Llama 2 reference code · model.py',
+    'https://github.com/meta-llama/llama/blob/main/llama/model.py',
+  ],
+  ipo: [
+    'A General Theoretical Paradigm to Understand Learning from Human Preferences (IPO)',
+    'https://arxiv.org/abs/2310.12036',
+  ],
+  kto: [
+    'KTO: Model Alignment as Prospect Theoretic Optimization',
+    'https://arxiv.org/abs/2402.01306',
+  ],
+  rlaif: [
+    'RLAIF: Scaling Reinforcement Learning from Human Feedback with AI Feedback',
+    'https://arxiv.org/abs/2309.00267',
+  ],
 };
 export const NOTEBOOK_VERIFIED_DATE = '2026-11-15';

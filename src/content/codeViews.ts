@@ -191,6 +191,9 @@ export const INFERENCE_PY_CODE: LinkedCodeSpec = {
     'pos = (keep.cumsum(-1) - 1).clamp(min=0)',
     'logits = model(ids, causal=True, key_mask=keep, positions=pos)',
     'next_ids = logits[:, -1].argmax(-1)   # right padding: read each row at its last real token',
+    '# Cache over budget: drop entries, or store fewer bits per number',
+    'kv_cache = evict(kv_cache, budget=B, keep="sinks+recent")  # dropped K/V are gone for good',
+    'kv_cache = quantize(kv_cache, bits=2, k_axis="channel", v_axis="token")  # + scale, zero',
   ],
 };
 
@@ -224,5 +227,13 @@ export const INFERENCE_PY_HIGHLIGHTS: CodeHighlight[] = [
     note: T(
       'keep 同时决定两件事：Softmax 前屏蔽哪些 Key，以及位置编号从哪里起算。左侧补齐时最后一列都是真实 token，logits[:, -1] 可以直接用。',
     ),
+  },
+  {
+    lines: [22, 23],
+    note: T('evict 是示意接口：缓存超过预算时删掉一部分条目，之后的 Query 再也读不到它们，输出会变。'),
+  },
+  {
+    lines: [22, 24],
+    note: T('quantize 是示意接口：K 按通道、V 按 token 分组量化，每组另存 scale 和 zero，读取时再还原。'),
   },
 ];

@@ -46,7 +46,8 @@ export function validateLabState(topic: TopicDefinition, value: unknown): LabSta
     return null;
   const config: Parameters = {};
   for (const field of topic.fields) {
-    const v = value.config[field.key];
+    // A field added after a link was shared is absent from it: use the default, keep the link.
+    const v = field.key in value.config ? value.config[field.key] : field.value;
     if (
       !finite(v, field.min, field.max) ||
       (field.options && !field.options.some((o) => o.value === v)) ||

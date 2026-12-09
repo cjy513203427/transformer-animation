@@ -47,6 +47,27 @@ test('共享 KV 头与 MLA：预测打分次数、还原 K、解耦 RoPE、矩�
   await expect(page.locator('.exp-widget .exp-verdict.ok')).toContainText('= 40 次');
   await expect(page.locator('.exp-widget .exp-verdict.ok')).toContainText('与计算一致');
   await expect(page.getByText(/输出最大差为 (0|\d(\.\d)?e-\d+)/)).toBeVisible();
+
+  // MHA → GQA-2: predict the closest starting point, then check the computed deviations.
+  const starts = page.getByRole('table', { name: '三种起点与原 MHA 的差距', exact: true });
+  await expect(starts.locator('tbody td').first()).toHaveText('?');
+  await page.getByRole('button', { name: '组内取平均', exact: true }).click();
+  await page.getByRole('button', { name: '核对三种起点 →', exact: true }).click();
+  const verdict = page.locator('.exp-verdict.ok').filter({ hasText: '取平均的平方差和最小' });
+  await expect(verdict).toContainText('与计算一致');
+  const deviations = await starts.locator('tbody tr td:nth-of-type(1)').allTextContents();
+  const [mean, first, random] = deviations.map(Number);
+  expect(mean).toBeLessThan(first);
+  expect(first).toBeLessThan(random);
+  await page
+    .getByRole('group', { name: 'KV 头数 G', exact: true })
+    .getByRole('button', { name: '4（MHA）' })
+    .click();
+  await expect(
+    page.locator('.exp-verdict.ok').filter({ hasText: 'G = 4 就是 MHA 本身' }),
+  ).toBeVisible();
+  await expect(starts.locator('tbody tr').first().locator('td')).toHaveText(['0', '0']);
+
   await page
     .getByRole('group', { name: 'KV 头数 G', exact: true })
     .getByRole('button', { name: '1（MQA）' })

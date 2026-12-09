@@ -121,6 +121,38 @@ export const inferenceSteps: {
     ),
     chapter: [T('第 16.5 节 · Padding 和批量推理'), CH16],
   },
+  {
+    name: T('缓存淘汰'),
+    title: T('缓存装不下：留下哪些 K、V？'),
+    explanation: T(
+      '上下文越长，KV 缓存就越大。一种省法是只留 $B$ 个条目，其余丢掉：新 Query 只能在留下的集合 $S$ 里做 Softmax，丢掉的历史再也读不到。这和前面“缓存不改变结果”的优化不同，它改变了模型看到的上下文。三种留法：只留最近的 $B$ 个（滑动窗口）；StreamingLLM 先留开头 4 个 token，再留最近的；H2O 一半留最近的，一半留累计注意力最高的位置。本例把位置 0 构造成吸走大量注意力，模拟论文观察到的 attention sink：只留最近窗口时它被丢掉，Softmax 只好把这份权重分给别处。',
+    ),
+    takeaway: T('淘汰省下内存，但改变了可见的上下文；留下哪些位置，决定了输出偏离多少。'),
+    prompt: T(
+      '只留最近 8 个，和“开头 4 个 + 最近 4 个”，哪种保住的注意力更多？为什么淘汰不再是“结果不变”的优化？',
+    ),
+    symbols: inferenceSymbols[7],
+    formula:
+      'o_S=\\sum_{j\\in S}p_jv_j,\\qquad p_j=\\frac{\\exp(q\\cdot k_j/\\sqrt d)}{\\sum_{i\\in S}\\exp(q\\cdot k_i/\\sqrt d)},\\qquad |S|\\le B',
+    chapter: [T('第 22.8 节 · 优化方向与容易混淆的地方'), CH22],
+  },
+  {
+    name: T('缓存量化'),
+    title: T('缓存量化：每个数少用几位'),
+    explanation: T(
+      '另一种省法是不丢条目，而是用更少的位存每个数。把一组数的最小值记作零点 $z$，刻度 $s=(\\max-\\min)/(2^b-1)$，每个数存成 0 到 $2^b-1$ 之间的整数，用时再还原成 $\\hat x$。每组还要多存一个 $z$ 和一个 $s$。分组方向很要紧：本例 K 的第 2 个通道对所有 token 都在 10 附近，模拟 KIVI 观察到的 K 离群通道。按 token 分组时，每一行的刻度都被这个通道撑大，其余通道几乎被抹平；按通道分组，离群值只影响自己那一列。KIVI 因此对 K 按通道量化、对 V 按 token 量化。',
+    ),
+    takeaway: T(
+      '量化少存位数，但多了 scale、zero 这些元数据，也带来误差；按哪个轴分组，要看离群值沿哪个轴分布。',
+    ),
+    prompt: T(
+      'K 有一整列都很大的通道时，为什么按 token 分组的误差更大？每组多存的 scale、zero 算不算缓存？',
+    ),
+    symbols: inferenceSymbols[8],
+    formula:
+      '\\hat x=z+s\\cdot\\operatorname{round}\\!\\left(\\frac{x-z}{s}\\right),\\qquad z=\\min x,\\quad s=\\frac{\\max x-\\min x}{2^b-1}',
+    chapter: [T('第 22.8 节 · 优化方向与容易混淆的地方'), CH22],
+  },
 ];
 
 export const inferenceSources = [
@@ -144,6 +176,20 @@ export const inferenceSources = [
     ),
     url: 'https://arxiv.org/abs/2211.05102',
   },
+  {
+    title:
+      'Efficient Streaming Language Models with Attention Sinks · Xiao et al., 2023 (StreamingLLM)',
+    url: 'https://arxiv.org/abs/2309.17453',
+  },
+  {
+    title:
+      'H2O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models · Zhang et al., 2023',
+    url: 'https://arxiv.org/abs/2306.14048',
+  },
+  {
+    title: 'KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache · Liu et al., 2024',
+    url: 'https://arxiv.org/abs/2402.02750',
+  },
 ];
 
 /** Common misconceptions, each answered by something the page computes. */
@@ -161,4 +207,6 @@ export const inferenceMyths = [
     '右侧补齐时，统一读 logits 的最后一列会读到 PAD 那一行；要按每行的长度读最后一个真实 token，或改用左侧补齐。',
   ),
   T('padding mask 屏蔽的是 Key（不让 PAD 被读）；PAD 自己那一行照样算出数字，只是没人使用。'),
+  T('淘汰 KV 条目不是无损优化：丢掉的位置之后再也读不到，输出会变。这和“缓存不改变结果”是两回事。'),
+  T('量化后的缓存大小要算上每组的 scale 和 zero；分组越细，元数据越多。'),
 ];

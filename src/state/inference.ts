@@ -1,8 +1,21 @@
 import { MAX_DECODE_STEPS, VOCAB, type PaddingOptions } from '../math/inference';
+import {
+  AXES,
+  BITS,
+  BUDGETS,
+  POLICIES,
+  type Axis,
+  type Bits,
+  type Budget,
+  type Policy,
+} from '../math/cacheBudget';
 import { T } from '../i18n';
 
-/** 训练并行 → 无缓存基线 → Prefill → Decode 一步 → 缓存对照重算 → 缓存何时失效 → Padding 与批量 */
-export const INFERENCE_STEP_COUNT = 7;
+/**
+ * 训练并行 → 无缓存基线 → Prefill → Decode 一步 → 缓存对照重算 → 缓存何时失效 → Padding 与批量
+ * → 缓存淘汰 → 缓存量化
+ */
+export const INFERENCE_STEP_COUNT = 9;
 /** The prompt used by every generation scene: a b c. */
 export const PROMPT = [0, 1, 2];
 /** The training sample: inputs a b c d, targets b c d e. */
@@ -11,7 +24,7 @@ export const TRAIN_SEQUENCE = [0, 1, 2, 3, 4];
 export const BATCH_PROMPTS = [PROMPT, [4, 4]];
 
 export interface InferenceState {
-  version: 2;
+  version: 3;
   step: number;
   view: { explanations: boolean; speed: number };
   /** Training counterfactual: replace input x[pos] with `token`, targets unchanged. */
@@ -22,20 +35,28 @@ export interface InferenceState {
   cache: { mode: 'edit' | 'slide'; pos: number; token: number };
   /** Padding scene: which side gets PAD, whether PAD keys are masked, how positions are counted. */
   pad: PaddingOptions;
+  /** Eviction scene: which entries a cache of `budget` entries keeps. */
+  evict: { policy: Policy; budget: Budget };
+  /** Quantization scene: bits per cached number and how K is grouped. */
+  quant: { bits: Bits; keyAxis: Axis };
 }
 
 /** The book's §16.5 setting: right padding, PAD masked, positions from the real tokens. */
 const initialPad = (): PaddingOptions => ({ side: 'right', maskPad: true, positions: 'real' });
+const initialEvict = (): InferenceState['evict'] => ({ policy: 'window', budget: 8 });
+const initialQuant = (): InferenceState['quant'] => ({ bits: 2, keyAxis: 'token' });
 
 export function initialInferenceState(): InferenceState {
   return {
-    version: 2,
+    version: 3,
     step: 0,
     view: { explanations: true, speed: 1 },
     train: { pos: 2, token: 5, applied: false },
     decode: { steps: 3 },
     cache: { mode: 'edit', pos: 1, token: 5 },
     pad: initialPad(),
+    evict: initialEvict(),
+    quant: initialQuant(),
   };
 }
 
@@ -49,7 +70,7 @@ function int(value: unknown, min: number, max: number): value is number {
 export function validateInferenceState(value: unknown): InferenceState | null {
   if (
     !record(value) ||
-    (value.version !== 1 && value.version !== 2) ||
+    (value.version !== 1 && value.version !== 2 && value.version !== 3) ||
     !record(value.view) ||
     !record(value.train) ||
     !record(value.decode) ||
@@ -83,15 +104,29 @@ export function validateInferenceState(value: unknown): InferenceState | null {
     (pad.positions !== 'real' && pad.positions !== 'slot')
   )
     return null;
+  // Links before version 3 predate the eviction and quantization scenes: start them from defaults.
+  const evict = value.version === 3 ? value.evict : initialEvict();
+  const quant = value.version === 3 ? value.quant : initialQuant();
+  if (
+    !record(evict) ||
+    !POLICIES.some((p) => p === evict.policy) ||
+    !BUDGETS.some((b) => b === evict.budget) ||
+    !record(quant) ||
+    !BITS.some((b) => b === quant.bits) ||
+    !AXES.some((a) => a === quant.keyAxis)
+  )
+    return null;
   // Rebuild from a whitelist so unrelated fields never travel inside a shared link.
   return {
-    version: 2,
+    version: 3,
     step: value.step,
     view: { explanations: view.explanations, speed: view.speed as number },
     train: { pos: train.pos, token: train.token, applied: train.applied },
     decode: { steps: decode.steps },
     cache: { mode: cache.mode, pos: cache.pos, token: cache.token },
     pad: { side: pad.side, maskPad: pad.maskPad, positions: pad.positions },
+    evict: { policy: evict.policy as Policy, budget: evict.budget as Budget },
+    quant: { bits: quant.bits as Bits, keyAxis: quant.keyAxis as Axis },
   };
 }
 

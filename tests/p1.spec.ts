@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 const topics = [
-  { id: 'normalization', path: '/normalization', prediction: '会改变' },
-  { id: 'ffn', path: '/ffn-residual', prediction: '会改变' },
-  { id: 'lora', path: '/lora', prediction: '会改变' },
-  { id: 'quantization', path: '/quantization', prediction: '会改变' },
-  { id: 'decoding', path: '/decoding', prediction: '会改变' },
-  { id: 'preference', path: '/preference', prediction: '容差内不变' },
-  { id: 'memory', path: '/attention-variants', prediction: '会改变' },
-  { id: 'ssm', path: '/ssm-mamba', prediction: '会改变' },
+  { id: 'normalization', path: '/normalization', prediction: '会改变', steps: 7 },
+  { id: 'ffn', path: '/ffn-residual', prediction: '会改变', steps: 6 },
+  { id: 'lora', path: '/lora', prediction: '会改变', steps: 6 },
+  { id: 'quantization', path: '/quantization', prediction: '会改变', steps: 6 },
+  { id: 'decoding', path: '/decoding', prediction: '会改变', steps: 8 },
+  { id: 'preference', path: '/preference', prediction: '容差内不变', steps: 6 },
+  { id: 'memory', path: '/attention-variants', prediction: '会改变', steps: 7 },
+  { id: 'ssm', path: '/ssm-mamba', prediction: '会改变', steps: 6 },
 ];
 test('Top-P=1保留极小正概率，显示与零屏蔽可区分', async ({ page }) => {
   await page.goto('/decoding');
@@ -23,12 +23,12 @@ test('Top-P=1保留极小正概率，显示与零屏蔽可区分', async ({ page
   ).toContainText('e-28');
 });
 for (const topic of topics)
-  test(`${topic.id} 六步、预测、输入编辑与分享恢复`, async ({ page, context }, info) => {
+  test(`${topic.id} 逐步、预测、输入编辑与分享恢复`, async ({ page, context }, info) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.goto(topic.path);
-    await expect(page.locator('.lesson-progress')).toHaveText('1 / 6');
+    await expect(page.locator('.lesson-progress')).toHaveText(`1 / ${topic.steps}`);
     const firstTable = page.locator('.lesson-reading table').first(),
       before = await firstTable.textContent();
     await page.getByText('编辑输入向量', { exact: false }).click();
@@ -36,9 +36,9 @@ for (const topic of topics)
     await expect(firstTable).not.toHaveText(before ?? '');
     await page.getByRole('button', { name: '恢复默认示例', exact: true }).click();
     await expect(firstTable).toHaveText(before ?? '');
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < topic.steps; i++) {
       await page.locator('.p1-steps button').nth(i).click();
-      await expect(page.locator('.lesson-progress')).toHaveText(`${i + 1} / 6`);
+      await expect(page.locator('.lesson-progress')).toHaveText(`${i + 1} / ${topic.steps}`);
       await expect(page.locator('.lesson-reading table').first()).toBeVisible();
       await expect(page.locator('.diagram-panel svg')).toBeVisible();
       await page.getByText('公式与符号说明', { exact: true }).click();
@@ -61,9 +61,9 @@ for (const topic of topics)
     expect(url).toContain('#lab=');
     const shared = JSON.parse(decodeURIComponent(new URL(url).hash.slice(5)));
     expect(shared.topic).toBe(topic.id);
-    expect(shared.step).toBe(5);
+    expect(shared.step).toBe(topic.steps - 1);
     await page.goto(url);
-    await expect(page.locator('.lesson-progress')).toHaveText('6 / 6');
+    await expect(page.locator('.lesson-progress')).toHaveText(`${topic.steps} / ${topic.steps}`);
     await expect(page.locator('.exp-experiment [role="status"]')).toHaveCount(0);
     await page.getByRole('button', { name: '隐藏说明', exact: true }).click();
     await expect(page.getByText('先自己说一遍', { exact: true })).toBeVisible();
@@ -90,15 +90,15 @@ test('播放、参数编辑、坏链接与触摸键盘', async ({ page }, info) 
   await page.getByRole('combobox', { name: '播放速度', exact: true }).selectOption('2');
   await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
   await page.clock.fastForward(4100);
-  await expect(page.locator('.lesson-progress')).toHaveText('2 / 6');
+  await expect(page.locator('.lesson-progress')).toHaveText('2 / 7');
   await page.getByRole('button', { name: '暂停自动逐步', exact: true }).click();
   await page.clock.fastForward(5000);
-  await expect(page.locator('.lesson-progress')).toHaveText('2 / 6');
+  await expect(page.locator('.lesson-progress')).toHaveText('2 / 7');
   await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
   await page.getByRole('combobox', { name: 'ε', exact: true }).selectOption('1');
   await expect(page.getByRole('button', { name: '播放自动逐步', exact: true })).toBeVisible();
   await page.clock.fastForward(5000);
-  await expect(page.locator('.lesson-progress')).toHaveText('2 / 6');
+  await expect(page.locator('.lesson-progress')).toHaveText('2 / 7');
   await page.locator('.p1-steps button').nth(4).click();
   await page.getByRole('combobox', { name: '候选屏蔽', exact: true }).selectOption('2');
   const p = page.getByRole('table', { name: '概率 P', exact: true });
@@ -107,14 +107,14 @@ test('播放、参数编辑、坏链接与触摸键盘', async ({ page }, info) 
   await expect(page.locator('.p1-panel')).not.toContainText('NaN');
   await page.goto('/normalization#lab=%ZZ');
   await expect(page.getByRole('status').first()).toContainText('分享链接无效');
-  await expect(page.locator('.lesson-progress')).toHaveText('1 / 6');
+  await expect(page.locator('.lesson-progress')).toHaveText('1 / 7');
   const next = page.locator('.p1-steps button').nth(2);
   if (info.project.name === 'mobile') await next.tap();
   else {
     await next.focus();
     await page.keyboard.press('Enter');
   }
-  await expect(page.locator('.lesson-progress')).toHaveText('3 / 6');
+  await expect(page.locator('.lesson-progress')).toHaveText('3 / 7');
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 });
 test('专门的二维图随参数实时重算：Top-P 截断、PPO 裁剪、SSM 状态链', async ({ page }) => {

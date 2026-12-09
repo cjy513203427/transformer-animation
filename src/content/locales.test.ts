@@ -37,6 +37,7 @@ const P1 = [
   'optimizer',
   'context',
   'scaling',
+  'testTime',
 ];
 /** Imported fresh after each locale switch; explicit so the bundler can resolve them. */
 const P0_MODULES = {

@@ -10,4 +10,6 @@ export const NOTE_DESTINATIONS: Record<NoteId,string> = {
   'tot-react':'/prompt-search', rlhf:'/policy-update', 'ppo-dpo':'/policy-update',
   'alignment-risks':'/policy-update', grpo:'/preference', reasoning:'/policy-update',
   scaling:'/model-budget', faq:'/inference-cache',
+  bigram:'/forward-pass', swiglu:'/ffn-residual', perplexity:'/training-step',
+  overfitting:'/optimizer', flash2:'/flash-attention', 'ipo-kto':'/preference',
 };

@@ -19,6 +19,21 @@ import {
   type Slot,
 } from '../../math/inference';
 import { BATCH_PROMPTS, PROMPT, TRAIN_SEQUENCE, type InferenceState } from '../../state/inference';
+import {
+  AXES,
+  BITS,
+  BUDGETS,
+  cacheHistory,
+  evictionReports,
+  fullBits,
+  HISTORY,
+  POLICIES,
+  quantizeMatrix,
+  quantReports,
+  type Axis,
+  type Policy,
+} from '../../math/cacheBudget';
+import { axisName, policyName } from './cacheLabels';
 import { LOCALE, T } from '../../i18n';
 import { Tx } from '../../i18n/jsx';
 
@@ -906,6 +921,213 @@ export function PaddingWidget({ state, onChange, rows }: WidgetProps & { rows: B
           )}
         </>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 8 缓存淘汰
+
+export function EvictionWidget({ state, onChange }: WidgetProps) {
+  const [choice, setChoice] = useState<Policy | null>(null);
+  const [checked, setChecked] = useState(false);
+  const { policy, budget } = state.evict;
+  const set = (patch: Partial<InferenceState['evict']>) => {
+    if (patch.budget !== undefined) {
+      setChoice(null);
+      setChecked(false);
+    }
+    onChange({ ...state, evict: { ...state.evict, ...patch } });
+  };
+  const { full, reports } = evictionReports(cacheHistory(), budget);
+  const [recent, sink, h2o] = reports;
+  const best = Math.min(...reports.map((r) => r.error));
+  const options = POLICIES.map((value) => ({ value, label: policyName(value) }));
+  return (
+    <div className="exp-widget">
+      <Segment
+        label={T('缓存预算 B')}
+        options={BUDGETS}
+        value={budget}
+        onSelect={(value) => set({ budget: value })}
+        render={(b) => T('{#0} 个', b)}
+      />
+      <Segment
+        label={T('淘汰策略')}
+        options={POLICIES}
+        value={policy}
+        onSelect={(value) => set({ policy: value })}
+        render={policyName}
+      />
+      <p className="exp-caption">
+        {T(
+          '缓存里有 16 个位置，最新的 token 在位置 15。左图第二行是完整缓存时它分给每个位置的权重，第三行是当前策略留下的位置：Softmax 只在留下的位置里重新归一化。',
+        )}
+      </p>
+      <SharedPrediction
+        question={T('预算 {#0} 个时，三种留法里哪种让输出偏离最小？', budget)}
+        options={options}
+        choice={choice}
+        onChoose={(value) => {
+          setChoice(value);
+          setChecked(false);
+        }}
+      />
+      <div className="exp-actions">
+        <button className="button primary" disabled={checked} onClick={() => setChecked(true)}>
+          {T('计算三种留法 →')}
+        </button>
+      </div>
+      <div className="exp-table-wrap">
+        <table className="exp-table" aria-label={T('三种留法的对照')}>
+          <thead>
+            <tr>
+              <th>{T('留法')}</th>
+              <th>{T('留下的位置')}</th>
+              <th>{T('保住的注意力')}</th>
+              <th>{T('输出最大偏差')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reports.map((r) => (
+              <tr key={r.policy} className={r.policy === policy ? 'exp-new-row' : undefined}>
+                <th scope="row">{policyName(r.policy)}</th>
+                <td>{r.kept.join(' ')}</td>
+                <td>{checked ? pct(r.coverage) : '?'}</td>
+                <td>{checked ? fmt(r.error) : '?'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {checked && (
+        <p className="exp-verdict ok" role="status">
+          {Tx(
+            '完整缓存时，新 Query 把 {#0} 的注意力给了位置 0。只留最近 {#1} 个，它被丢掉，只保住 {#2}，输出偏差 {#3}；StreamingLLM 留下开头 4 个，保住 {#4}，偏差 {#5}；H2O {#6}保住 {#7}，偏差 {#8}。留下的权重会被放大来补足被丢掉的那部分，所以丢掉一个“吸走注意力”的位置，影响的是整行的分配。',
+            pct(full.weights[0]),
+            budget,
+            pct(recent.coverage),
+            fmt(recent.error),
+            pct(sink.coverage),
+            fmt(sink.error),
+            h2o.kept.includes(0) ? T('按累计注意力也留下了位置 0，') : T('没有留下位置 0，'),
+            pct(h2o.coverage),
+            fmt(h2o.error),
+          )}
+          <SharedResult
+            label={choice && policyName(choice)}
+            holds={
+              choice !== null && reports.find((r) => r.policy === choice)!.error <= best + 1e-12
+            }
+          />
+        </p>
+      )}
+      <p className="exp-caption">
+        {T(
+          '累计注意力是每个位置被此前所有 Query 分到的权重之和。本页一次性按 16 个 Query 算出，再挑位置；H2O 原论文在生成时逐步更新、逐步淘汰。StreamingLLM 还会在缓存内重新编号位置，本例这个头不带位置编码，不涉及这一点。',
+        )}
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- 9 缓存量化
+
+export function QuantWidget({ state, onChange }: WidgetProps) {
+  const [choice, setChoice] = useState<Axis | null>(null);
+  const [checked, setChecked] = useState(false);
+  const { bits, keyAxis } = state.quant;
+  const set = (patch: Partial<InferenceState['quant']>) => {
+    if (patch.bits !== undefined) {
+      setChoice(null);
+      setChecked(false);
+    }
+    onChange({ ...state, quant: { ...state.quant, ...patch } });
+  };
+  const history = cacheHistory();
+  const reports = quantReports(history, bits);
+  const [token, channel] = reports;
+  const scales = (axis: Axis) => quantizeMatrix(history.k, bits, axis).groups.map((g) => g.scale);
+  const rowScale = scales('token').reduce((a, b) => a + b, 0) / HISTORY;
+  const normalScale = scales('channel')[0];
+  const full = fullBits();
+  const options = AXES.map((value) => ({ value, label: axisName(value) }));
+  return (
+    <div className="exp-widget">
+      <Segment
+        label={T('每个数的位数 b')}
+        options={BITS}
+        value={bits}
+        onSelect={(value) => set({ bits: value })}
+        render={(b) => `${b} bit`}
+      />
+      <Segment
+        label={T('左图 K 的分组')}
+        options={AXES}
+        value={keyAxis}
+        onSelect={(value) => set({ keyAxis: value })}
+        render={axisName}
+      />
+      <SharedPrediction
+        question={T('{#0} bit 时，K 按 token 分组和按通道分组，哪种误差更小？', bits)}
+        options={options}
+        choice={choice}
+        onChoose={(value) => {
+          setChoice(value);
+          setChecked(false);
+        }}
+      />
+      <div className="exp-actions">
+        <button className="button primary" disabled={checked} onClick={() => setChecked(true)}>
+          {T('量化并核对 →')}
+        </button>
+      </div>
+      <div className="exp-table-wrap">
+        <table className="exp-table" aria-label={T('K 的两种分组对照')}>
+          <thead>
+            <tr>
+              <th>{T('K 的分组')}</th>
+              <th>{T('K 平均误差')}</th>
+              <th>{T('新 Query 的注意力权重最大误差')}</th>
+              <th>{T('缓存位数（K、V 合计）')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reports.map((r) => (
+              <tr key={r.axis} className={r.axis === keyAxis ? 'exp-new-row' : undefined}>
+                <th scope="row">{axisName(r.axis)}</th>
+                <td>{checked ? fmt(r.kError) : '?'}</td>
+                <td>{checked ? fmt(r.weightError) : '?'}</td>
+                <td>{T('{#0}（FP16 的 {#1}）', r.totalBits, pct(r.totalBits / full))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {checked && (
+        <p className="exp-verdict ok" role="status">
+          {Tx(
+            '按 token 分组时，每一行的刻度平均是 {#0}，被第 2 通道的 10 撑大，其余通道的值几乎都落到同一个刻度上；按通道分组，普通通道的刻度只有 {#1}。K 平均误差：按 token {#2}，按通道 {#3}；新 Query 的注意力权重最大误差：{#4} 对 {#5}。V 按 token 量化，平均误差 {#6}。',
+            fmt(rowScale),
+            fmt(normalScale),
+            fmt(token.kError),
+            fmt(channel.kError),
+            fmt(token.weightError),
+            fmt(channel.weightError),
+            fmt(token.vError),
+          )}
+          <SharedResult
+            label={choice && axisName(choice)}
+            holds={choice === (channel.kError < token.kError ? 'channel' : 'token')}
+          />
+        </p>
+      )}
+      <p className="exp-caption">
+        {T(
+          '位数账本：16 个 token × 4 维 × K、V 两份，每个数 {#0} bit；每组再加一个 FP16 的 scale 和 zero。FP16 原始缓存是 {#1} bit。本例只有 16 个 token，元数据占比偏高。KIVI 还把最近的若干 token 留在全精度，本页没有实现。',
+          bits,
+          full,
+        )}
+      </p>
     </div>
   );
 }

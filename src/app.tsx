@@ -48,6 +48,7 @@ const ROUTES: Record<string, ComponentType | LazyExoticComponent<ComponentType>>
   '/prompt-engineering': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PromptChainLab}))),
   '/prompt-voting': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PromptVoteLab}))),
   '/prompt-search': lazy(() => import('./features/p1/LearningLabs').then(m => ({default:m.PromptSearchLab}))),
+  '/test-time-compute': lazy(() => import('./features/p1/TestTimeLab')),
   '/attention-variants': lazy(() => import('./features/p1/MemoryLab')),
   '/ssm-mamba': lazy(() => import('./features/p1/SSMLab')),
 };

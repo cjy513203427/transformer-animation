@@ -123,14 +123,14 @@ test('分享链接恢复、坏链接回退与目录导航', async ({ page }) => 
   state.decode = { steps: 4 };
   state.view = { explanations: false, speed: 2 };
   await page.goto('/inference-cache' + serializeInferenceState(state));
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('4 / 7');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('4 / 9');
   await expect(page.locator('.exp-range output')).toHaveText('4');
   await expect(page.getByText('先自己说一遍')).toBeVisible();
   await expect(page.getByRole('button', { name: '显示说明', exact: true })).toBeVisible();
 
   await page.goto('/inference-cache#inf=%7Bbroken');
   await expect(page.getByRole('status').first()).toContainText('分享链接无效');
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('1 / 7');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('1 / 9');
 
   await goToExperiment(page, '位置编码');
   await expect(page).toHaveURL(/\/position$/);
@@ -143,7 +143,7 @@ test('Padding 与批量：补齐方向、屏蔽与位置编号，预测后核对
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/inference-cache');
   await page.getByRole('button', { name: /Padding 与批量$/ }).click();
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 7');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 9');
   const check = page.getByRole('button', { name: '批量计算并核对 →', exact: true });
   const verdict = page.locator('.exp-widget > .exp-verdict');
 
@@ -205,7 +205,7 @@ test('Padding 与批量：补齐方向、屏蔽与位置编号，预测后核对
   state.step = 6;
   state.pad = { side: 'left', maskPad: false, positions: 'slot' };
   await page.goto('/inference-cache' + serializeInferenceState(state));
-  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 7');
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('7 / 9');
   await expect(
     page
       .getByRole('group', { name: '屏蔽 PAD', exact: true })
@@ -216,5 +216,67 @@ test('Padding 与批量：补齐方向、屏蔽与位置编号，预测后核对
       .getByRole('group', { name: '位置编号', exact: true })
       .getByRole('button', { name: '按格子序号', exact: true }),
   ).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
+});
+
+test('缓存淘汰与量化：预测后核对，参数随链接恢复', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/inference-cache');
+  await page.getByRole('button', { name: /缓存淘汰$/ }).click();
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('8 / 9');
+  const table = page.getByRole('table', { name: '三种留法的对照', exact: true });
+  await expect(table.locator('tbody tr').first().locator('td').nth(1)).toHaveText('?');
+  await page
+    .getByRole('group', { name: '预算 8 个时，三种留法里哪种让输出偏离最小？' })
+    .getByRole('button', { name: '开头 4 个 + 最近（StreamingLLM）', exact: true })
+    .click();
+  await page.getByRole('button', { name: '计算三种留法 →', exact: true }).click();
+  const verdict = page.locator('.exp-widget > .exp-verdict');
+  await expect(verdict).toContainText('与计算一致');
+  const coverage = (await table.locator('tbody tr td:nth-of-type(2)').allTextContents()).map(
+    (text) => Number(text.replace('%', '')),
+  );
+  // Only the recent window drops position 0, so it keeps the least attention.
+  expect(coverage[0]).toBeLessThan(coverage[1]);
+  expect(coverage[0]).toBeLessThan(coverage[2]);
+  await page
+    .getByRole('group', { name: '缓存预算 B', exact: true })
+    .getByRole('button', { name: '10 个', exact: true })
+    .click();
+  await expect(table.locator('tbody tr').first().locator('td').nth(1)).toHaveText('?');
+  await expect(
+    page.getByRole('table', { name: '新 Query（位置 15）读缓存：完整缓存与淘汰后的权重' }),
+  ).toContainText('丢弃');
+
+  await page.getByRole('button', { name: '下一步：缓存量化 →', exact: true }).click();
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('9 / 9');
+  await page
+    .getByRole('group', { name: '2 bit 时，K 按 token 分组和按通道分组，哪种误差更小？' })
+    .getByRole('button', { name: '按通道分组', exact: true })
+    .click();
+  await page.getByRole('button', { name: '量化并核对 →', exact: true }).click();
+  await expect(verdict).toContainText('与计算一致');
+  const errorsByAxis = await page
+    .getByRole('table', { name: 'K 的两种分组对照', exact: true })
+    .locator('tbody tr td:nth-of-type(1)')
+    .allTextContents();
+  expect(Number(errorsByAxis[1])).toBeLessThan(Number(errorsByAxis[0]));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(
+    false,
+  );
+
+  const state = initialInferenceState();
+  state.step = 8;
+  state.quant = { bits: 4, keyAxis: 'channel' };
+  state.evict = { policy: 'h2o', budget: 6 };
+  await page.goto('/inference-cache' + serializeInferenceState(state));
+  await expect(page.locator('.inf-panel .lesson-progress')).toHaveText('9 / 9');
+  await expect(
+    page
+      .getByRole('group', { name: '每个数的位数 b', exact: true })
+      .getByRole('button', { name: '4 bit', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('按通道分组（每行一组）还原后的 K').first()).toBeVisible();
   expect(errors).toEqual([]);
 });

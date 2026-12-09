@@ -18,6 +18,7 @@ const ROUTES = [
   '/optimizer',
   '/context-extension',
   '/scaling-law',
+  '/test-time-compute',
 ];
 const NEXT = {
   en: /^(Next: .* →|Next step|Next stop →)$/,

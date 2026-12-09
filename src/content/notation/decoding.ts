@@ -23,6 +23,18 @@ const terms = {
     'y_1,y_2,p(y_2\\mid y_1)',
     T('y₁、y₂ 是先后两个输出 token；条件概率表示已选 y₁ 后生成 y₂ 的概率，log 是自然对数。'),
   ],
+  penalty: [
+    "\\theta,c_i,z_i',z_i'',\\alpha_p,\\alpha_f",
+    T(
+      'θ 是重复惩罚系数；cᵢ 是候选 i 在已生成文本中出现的次数；z′ 是重复惩罚后的分数，z″ 再减去存在惩罚 α_p 与频率惩罚 α_f。',
+    ),
+  ],
+  length: [
+    's(Y),P(Y),|Y|,\\alpha,\\operatorname{lp}(Y)',
+    T(
+      'Y 是一个已完成的候选序列；|Y| 是它的长度（含结束符）；α 控制归一化的强度；lp(Y) 是 GNMT 的长度惩罚。',
+    ),
+  ],
 } satisfies Record<string, FormulaSymbol>;
 
 /** One local glossary for each calculation step, in the same order as the lesson. */
@@ -33,4 +45,6 @@ export const decodingSymbols = createNotation(terms, [
   ['topp', 'sum'],
   ['sampling', 'sum'],
   ['sequence'],
+  ['penalty', 'logits'],
+  ['length'],
 ]);

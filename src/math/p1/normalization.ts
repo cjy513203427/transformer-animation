@@ -28,6 +28,30 @@ export function normalize(x: number[], eps: number) {
     rmsDenominator: Math.sqrt(squareMean + eps),
   };
 }
+/** Tokens 1 and 2 of the LayerNorm-vs-BatchNorm batch; token 1's d0 is replaced by a parameter. */
+export const BATCH_ROWS = [
+  [10, 6, 2, 4],
+  [-4, 8, 4, 0],
+];
+/** Running statistics a trained BatchNorm would have stored: teaching constants, not measured. */
+export const RUNNING_MEAN = [8, 5, 4, 4];
+export const RUNNING_VAR = [60, 6, 3, 10];
+/** LayerNorm core of every row: statistics over the feature axis of that row only. */
+export const layerNormRows = (X: number[][], eps: number) => X.map((row) => normalize(row, eps).ln);
+/** BatchNorm core in training mode: statistics of every feature over the batch (divide by B). */
+export function batchNormColumns(X: number[][], eps: number) {
+  const columns = X[0].map((_, i) => X.map((row) => row[i])),
+    mu = columns.map(mean),
+    variance = columns.map((c, i) => mean(c.map((v) => (v - mu[i]) ** 2)));
+  return {
+    mu,
+    variance,
+    out: X.map((row) => row.map((v, i) => (v - mu[i]) / Math.sqrt(variance[i] + eps))),
+  };
+}
+/** BatchNorm core in inference mode: stored running statistics, the same for every batch. */
+export const batchNormInference = (X: number[][], mu: number[], variance: number[], eps: number) =>
+  X.map((row) => row.map((v, i) => (v - mu[i]) / Math.sqrt(variance[i] + eps)));
 export function normalization(x: number[], p: Parameters): Computation {
   const n = normalize(x, p.eps),
     gamma = x.map((_, i) => (i === 0 ? p.gain : 1)),
@@ -45,6 +69,16 @@ export function normalization(x: number[], p: Parameters): Computation {
     shiftedProb = softmax(scores.map((s) => (s === -Infinity ? s : s + p.shift / p.temperature)));
   const names = x.map((_, i) => 'd' + i),
     sd = Math.sqrt(n.variance);
+  // A batch of three tokens: token 0 is the input row; the counterfactual adds 10 to token 1's d0.
+  const neighbor = p.neighbor ?? BATCH_ROWS[0][0],
+    batch = [x, [neighbor, ...BATCH_ROWS[0].slice(1)], BATCH_ROWS[1]],
+    moved = batch.map((row, t) => (t === 1 ? [row[0] + 10, ...row.slice(1)] : row)),
+    lnBatch = layerNormRows(batch, p.eps),
+    bn = batchNormColumns(batch, p.eps),
+    infer = batchNormInference(batch, RUNNING_MEAN, RUNNING_VAR, p.eps),
+    tokens = ['token 0', 'token 1', 'token 2'],
+    firstRowChange = (a: number[][], b: number[][]) =>
+      Math.max(...a[0].map((v, i) => Math.abs(v - b[0][i])));
   const lines: (NumberLine | undefined)[] = [
     {
       rows: [
@@ -86,6 +120,19 @@ export function normalization(x: number[], p: Parameters): Computation {
         { row: 1, value: 0, label: '0' },
       ],
       caption: T('各行各用一把尺：RMSNorm 不平移，只按同一个分母缩放，0 的位置不动'),
+    },
+    undefined,
+    undefined,
+    {
+      rows: [
+        { label: T('token 0：LN'), values: lnBatch[0] },
+        { label: T('token 0：BN 训练'), values: bn.out[0] },
+        { label: T('token 0：BN 推理'), values: infer[0] },
+      ],
+      names,
+      shared: true,
+      markers: [{ row: 0, value: 0, label: '0' }],
+      caption: T('同一个 token 的三种输出，同一把尺。改 token 1 的 d0，只有“BN 训练”这一行会动。'),
     },
   ];
   return {
@@ -145,6 +192,49 @@ export function normalization(x: number[], p: Parameters): Computation {
           : T('减去最大值保证指数不溢出；不会改变概率。'),
       ),
       frame(
+        T('同一个 batch，LayerNorm 按行统计，BatchNorm 按列统计'),
+        [
+          { name: 'batch X [3, 4]', rows: tokens, columns: names, values: batch },
+          {
+            name: T('每列的统计量'),
+            rows: ['μ_B', 'σ²_B', 'μ_run', 'σ²_run'],
+            columns: names,
+            values: [bn.mu, bn.variance, RUNNING_MEAN, RUNNING_VAR],
+          },
+          { name: T('LayerNorm：每行各自统计'), rows: tokens, columns: names, values: lnBatch },
+          {
+            name: T('BatchNorm 训练：每列跨 batch 统计'),
+            rows: tokens,
+            columns: names,
+            values: bn.out,
+          },
+          { name: T('BatchNorm 推理：用运行统计量'), rows: tokens, columns: names, values: infer },
+        ],
+        [
+          [T('token 1 的 d0'), neighbor],
+          [T('token 0 的 LN 输出 d0'), lnBatch[0][0]],
+          [T('d0 列的 batch 均值'), bn.mu[0]],
+          [T('d0 列的 batch 方差'), bn.variance[0]],
+          [T('token 0 的 BN 训练输出 d0'), bn.out[0][0]],
+          [T('token 0 的 BN 推理输出 d0'), infer[0][0]],
+          [
+            T('token 1 的 d0 加 10：token 0 的 LN 变化'),
+            firstRowChange(lnBatch, layerNormRows(moved, p.eps)),
+          ],
+          [
+            T('token 1 的 d0 加 10：token 0 的 BN 训练变化'),
+            firstRowChange(bn.out, batchNormColumns(moved, p.eps).out),
+          ],
+          [
+            T('token 1 的 d0 加 10：token 0 的 BN 推理变化'),
+            firstRowChange(infer, batchNormInference(moved, RUNNING_MEAN, RUNNING_VAR, p.eps)),
+          ],
+        ],
+        T(
+          'token 0 是前几步那一行，另两个 token 只在这一步出现。运行均值和方差是教学常数，代表训练中累积的结果；这里只比较归一化核心，不含 γ、β。',
+        ),
+      ),
+      frame(
         T('整行平移后：LN 与 Softmax 保持，RMS 通常改变'),
         [
           tensor('x′ = x + c', changed),
@@ -160,6 +250,13 @@ export function normalization(x: number[], p: Parameters): Computation {
       check(T('LN 平移不变'), n.ln, n2.ln),
       check(T('Softmax 平移不变'), prob, shiftedProb),
       check(T('合法概率和'), [sum(prob)], [p.mask === 2 ? 0 : 1]),
+      check(T('batch 中 token 0 的 LN 与单独计算一致'), lnBatch[0], n.ln),
+      check(
+        T('BN 训练输出每列均值为 0'),
+        names.map((_, i) => mean(bn.out.map((row) => row[i]))),
+        names.map(() => 0),
+        1e-9,
+      ),
     ],
     signature: n2.rms,
   };

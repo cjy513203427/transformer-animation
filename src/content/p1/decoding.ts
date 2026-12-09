@@ -10,7 +10,7 @@ export default {
   title: T('解码：从分数到下一个 token'),
   chapter: T('第 16 章、附录 B'),
   intro: T(
-    '这里的词表只有 a、b、c 三个候选。调一调温度、Top-K 和 Top-P，看概率怎样被拉平、被截掉、再重新分配；用固定的随机种子重放一次抽样；最后比较贪心和束搜索在两步之内会不会选出不同的结果。',
+    '这里的词表只有 a、b、c 三个候选。调一调温度、Top-K 和 Top-P，看概率怎样被拉平、被截掉、再重新分配；用固定的随机种子重放一次抽样；比较贪心和束搜索在两步之内会不会选出不同的结果；最后看重复惩罚和长度归一化怎样改写分数。',
   ),
   question: T('这一页想弄明白：同一个概率分布，怎样选出下一个 token'),
   headline: T('概率有了，到底选哪个词？总挑最大的，还是按概率抽？'),
@@ -42,6 +42,10 @@ export default {
       [2, 3, 4, 5],
     ),
     field('topP', 'Top-P', 1, 0.1, 1, 0.05, [3, 4, 5]),
+    field('penalty', T('重复惩罚 θ'), 1.2, 1, 2, 0.1, [6]),
+    field('presence', T('存在惩罚 α_p'), 0, 0, 2, 0.1, [6]),
+    field('frequency', T('频率惩罚 α_f'), 0, 0, 2, 0.1, [6]),
+    field('alpha', T('长度归一化 α'), 0.6, 0, 2, 0.1, [7]),
   ],
   steps: [
     lesson({
@@ -142,11 +146,58 @@ export default {
       takeaway: T('束宽限制了搜索范围，不能普遍保证找到全局最优。'),
       book: [T('附录 B.7 · Beam Search'), BOOK.appB],
     }),
+    lesson({
+      name: T('重复惩罚'),
+      title: T('重复惩罚：出现过的 token，分数要往下压'),
+      symbols: decodingSymbols[6],
+      formula: String.raw`z_i'=\begin{cases}z_i/\theta,&c_i>0,\ z_i>0\\ z_i\,\theta,&c_i>0,\ z_i\le0\\ z_i,&c_i=0\end{cases}\qquad z_i''=z_i'-\alpha_f c_i-\alpha_p\mathbf1[c_i>0]`,
+      explanation: (c) =>
+        T(
+          '已生成的文本是 a a b：a 出现 2 次，b 1 次，c 没出现。重复惩罚只看出现过没有：θ = {#0} 时，正的 logit 除以 θ，负的乘以 θ，两种情况都变小。存在惩罚给出现过的 token 统一减 α_p = {#1}；频率惩罚按次数减 α_f × c，α_f = {#2}，a 出现两次，减得最多。合起来，a 的概率从 {#3} 变为 {#4}。CTRL 论文的公式写成一律除以 θ：分数为负时这样做反而把它往 0 抬高，此时 a 的概率是 {#5}。',
+          fmt(c.metric(T('重复惩罚 θ'))),
+          fmt(c.metric(T('存在惩罚'))),
+          fmt(c.metric(T('频率惩罚'))),
+          fmt(c.metric(T('a 的概率：惩罚前')), 4),
+          fmt(c.metric(T('a 的概率：惩罚后')), 4),
+          fmt(c.metric(T('一律除以 θ 时 a 的概率')), 4),
+        ),
+      prompt: T('被重复的 token 分数为负时，把它除以 1.2，它会更容易还是更难再出现？'),
+      takeaway: T(
+        '重复惩罚要让出现过的 token 分数变低：正数除以 θ，负数乘以 θ；频率惩罚还按次数加重。',
+      ),
+      book: [T('附录 B.9 · 重复惩罚'), BOOK.appB],
+      source: ['CTRL · §4.1', 'https://arxiv.org/abs/1909.05858'],
+    }),
+    lesson({
+      name: T('长度归一化'),
+      title: T('长度归一化：别让短句子总是占便宜'),
+      symbols: decodingSymbols[7],
+      formula: String.raw`s(Y)=\frac{\log P(Y)}{|Y|^{\alpha}},\qquad \operatorname{lp}(Y)=\left(\frac{5+|Y|}{6}\right)^{\alpha}`,
+      explanation: (c) =>
+        T(
+          '三个候选都已生成到结束符 EOS，长度（含 EOS）为 2、3、4。不归一化时 {#0} 得分最高{#5}除以 |Y|^α 之后，α = {#1} 时赢家是 {#2}；{#3}log P 是负数，α 越大，长候选的分母越大，负分被压得越接近 0，所以 α 越大越偏向长序列。GNMT 的 lp(Y) = ((5 + |Y|)/6)^α 增长更慢，同样的 α 下赢家是 {#4}。',
+          c.text(T('不归一化的赢家')),
+          fmt(c.metric(T('长度归一化 α'))),
+          c.text(T('按 |Y|^α 的赢家')),
+          c.text(T('赢家改变的 α')) === '—'
+            ? T('在 0 到 2 之间赢家不变。')
+            : T('α 到 {#0} 时赢家改变。', fmt(c.metric(T('赢家改变的 α')), 3)),
+          c.text(T('按 GNMT lp 的赢家')),
+          c.text(T('不归一化的赢家')) === 'a EOS'
+            ? T('：每多一个 token 就多乘一个小于 1 的概率，log P 只会更负，短的天然占便宜。')
+            : T('：这组 logits 里第一个 token 选 a 的概率太低，最短的候选本身就不占优。'),
+        ),
+      prompt: T('log P 是负数，α 变大时，长句子和短句子谁更占便宜？'),
+      takeaway: T('长度归一化抵消“越长越亏”：α 越大越偏向长序列，α = 0 就是不归一化。'),
+      book: [T('附录 B.7.4 · 长度归一化'), BOOK.appB],
+      source: ['GNMT · §7, Eq. 14', 'https://arxiv.org/abs/1609.08144'],
+    }),
   ],
   examples: [
     { name: T('书中 B.4.2：[2, 1, 0.5]'), input: [2, 1, 0.5], book: true },
     { name: '0.5 / 0.3 / 0.2', input: [Math.log(0.5), Math.log(0.3), Math.log(0.2)] },
     { name: T('全部同分'), input: [0, 0, 0] },
+    { name: T('重复的 a 分数为负'), input: [-1, 1, 0.5] },
   ],
   compute: sampling,
   prediction: {
@@ -170,13 +221,24 @@ export default {
   ],
   limits: [
     T('明确采用先温度、再 Top-K、再 Top-P 的顺序；库与模型可能提供其他组合。'),
-    T('束搜索固定长度2，无 EOS、长度惩罚或重复惩罚；条件概率表固定，第一步分布可编辑。'),
+    T(
+      '束搜索一步固定长度 2、没有 EOS；长度归一化一步只比较三个已完成的候选，不做完整的束搜索。条件概率表固定，第一个 token 的概率来自当前分布。',
+    ),
+    T(
+      '重复、存在与频率惩罚作用在一段固定的已生成文本 a a b 上，单独演示，前几步的分布没有施加惩罚。Transformers 的重复惩罚默认把 prompt 也算作已出现。',
+    ),
     T('本例恰好 K 个的同分规则与部分库的阈值规则可能不同。'),
   ],
   bookNotes: [
     T('附录 B.6.1 的代码以“累计概率 ≥ p 的第一个位置”为截止并保留该位置，与本页规则一致。'),
     T(
       '附录 B 的 Top-K、Top-P 例子有 6 个候选；本页词表只有 3 个，说明里引用书中数字，交互用 3 个候选核对同一规则。',
+    ),
+    T(
+      '附录 B.9 的代码对正 logit 除以 θ、对负 logit 乘以 θ，与 Transformers 的 RepetitionPenaltyLogitsProcessor 一致；CTRL 论文的公式写成一律除以 θ，本页两种都算出来对照。英文版 B.9.2 说 θ = 1.2 约减少 17% 的概率，没有出处：减少多少取决于其余 token 的分数。',
+    ),
+    T(
+      '英文版 B.7.3 写“α 越大，对长度的惩罚越重”。log P 是负数，除以更大的 |Y|^α 会让长序列的分数更接近 0，所以 α 越大越偏向长序列，本页按实际计算说明。GNMT 论文式 14 用的是 ((5 + |Y|)/6)^α，实验取 α = 0.2；书中的 |Y|^α 是论文提到的更早做法，本页两种都算。重复惩罚与长度归一化两步于 2026-12-08 对照附录 B 中英文版、CTRL、GNMT 与 Transformers 源码核对。',
     ),
   ],
 } satisfies TopicDefinition;

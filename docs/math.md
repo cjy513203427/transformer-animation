@@ -191,9 +191,38 @@ pos_i = Σ_{j<i} m_j（真实 token；PAD 记 0）     对照的错误设置：p
 
 同一批的各行互不读取，所以逐行计算。核对标准是每个真实 token 的最终隐藏状态与单独计算时一致，容差 1e-12。右侧补齐时 PAD 在真实 token 之后，因果 Mask 已经挡住它，屏蔽与位置设置都碰不到真实 token；但最后一列是 PAD，统一读 `logits[:, -1]` 会读到 PAD 行，要按每行长度读最后一个真实 token。左侧补齐时必须同时屏蔽 PAD 并从真实 token 起算位置，结果才与单独计算一致，此时最后一列就是最后一个真实 token。左补齐并屏蔽时，第 0 格的 PAD 没有任何可读的 Key：沿用共享 Attention 工具的全屏蔽行约定，这一行权重全为 0、Attention 输出为零向量（残差后等于输入），不产生 NaN，也没有后续计算使用这一行。默认 B = e e 是挑过的：左补齐不屏蔽、按格子序号计位置、右补齐读最后一列这三种错误设置下，选出的下一个 token 都与单独计算的 f 不同。真实模型里 PAD 的向量可以是任何值，只能靠 Mask 排除。
 
+**缓存淘汰**（第 8 步）：换成单独一个注意力头，不用上面的两层模型。
+
+```text
+历史 16 个位置，d = 4；q、K、V 是固定种子生成的 {−1, −0.75, …, 1} 教学数字
+每个 q 的第 0 维加 1.5，K[0][0] = 3.5：位置 0 吸走大量注意力（模拟 attention sink）
+累计注意力 acc_j = Σ_t P[t, j]          16 个 Query 的因果 Softmax 权重按列求和
+保留集合 S，|S| = B ∈ {6, 8, 10}：
+  滑动窗口       S = 最近 B 个
+  StreamingLLM  S = {0, 1, 2, 3} ∪ 最近 B − 4 个
+  H2O           S = 最近 B/2 个 ∪ 其余位置里 acc 最高的 B/2 个（同分取靠前的位置）
+新 Query（位置 15）：p_j = softmax_{j∈S}(q·k_j / √d)，o_S = Σ_{j∈S} p_j v_j
+保住的注意力 = Σ_{j∈S} p_full[j]        输出偏差 = max_d |o_S[d] − o_full[d]|
+```
+
+淘汰后 Softmax 只在 S 内重新归一化，留下的权重被放大来补足丢掉的部分，所以结果不再等于完整缓存。默认预算 8 时，滑动窗口丢掉位置 0，只保住约 40.3% 的注意力，偏差 0.408；StreamingLLM 保住约 64.9%，偏差 0.090；H2O 保住约 68.7%，偏差 0.113。累计注意力本页一次性用 16 个 Query 算出；H2O 原论文在生成时逐步更新、逐步淘汰。StreamingLLM 还会在缓存内重新编号位置，这个头不带位置编码，不涉及这一点。
+
+**缓存量化**（第 9 步）：同一组 K、V，K 的第 2 通道取 10 + x/2，所有 token 都在 10 附近（模拟 KIVI 观察到的 K 离群通道）。
+
+```text
+每组：z = min(x)，s = (max(x) − min(x)) / (2^b − 1)，code = round((x − z)/s)，x̂ = code · s + z
+b ∈ {2, 4, 8}；整组相同时 s = 0，x̂ = x
+K 按 token 分组（每个 token 一组）或按通道分组（每个通道一组）；V 一律按 token 分组
+权重误差 = max_j |p̂_j − p_j|，只量化 K、V 保持原值，单看 K 的分组对注意力分布的影响
+位数 = 2 × 16 × 4 × b + 2 × 16 × (K 的组数 + V 的组数)     每组一个 FP16 scale 和 zero
+完整缓存 = 2 × 16 × 4 × 16 = 2048 bit
+```
+
+按 token 分组时，离群通道把每一行的刻度撑大，其余通道几乎落在同一个刻度上；按通道分组，离群值只影响自己那一列。默认 2 bit：K 平均误差 0.319（按 token）对 0.121（按通道），新 Query 权重的最大误差 0.087 对 0.020。本例只有 16 个 token，元数据占比偏高；KIVI 把最近的若干 token 留在全精度，本页没有实现。两步的数字都是构造的教学设定，不代表真实模型的精度损失。
+
 与原书对照：第 16、22 章的相关说法与本实验一致（训练并行来自已知序列与因果 Mask；第 22 章明确不承诺固定加速倍数，并指出多轮对话复用缓存需要完全相同的 token 前缀）。第 22 章用 Llama 2 7B 手算缓存字节数（每 token 512 KiB）的内容留给“KV 架构对照”实验。第 16.5 节的补齐方向两版不同：中文版右侧补齐，在最后一个真实位置读下一个词；英文版改为左侧补齐。中文版例子写两句分别有 15 和 6 个 token，却只补了 5 个 `<pad>`，按这两个数应补 9 个；本页以实际计算的格子为准。
 
-依据：原书第 2、16、22 章（2026-11-07 在线读取；第 16.5 节中英文版 2026-12-08 读取）；[Hugging Face Transformers LLM 教程](https://huggingface.co/docs/transformers/llm_tutorial) 的补齐方向说明（2026-12-08）；[Attention Is All You Need §3.2.3](https://arxiv.org/abs/1706.03762)；[Efficiently Scaling Transformer Inference](https://arxiv.org/abs/2211.05102) 对 Prefill 与 Decode 两个阶段的划分。
+依据：原书第 2、16、22 章（2026-11-07 在线读取；第 16.5 节中英文版 2026-12-08 读取）；[Hugging Face Transformers LLM 教程](https://huggingface.co/docs/transformers/llm_tutorial) 的补齐方向说明（2026-12-08）；[Attention Is All You Need §3.2.3](https://arxiv.org/abs/1706.03762)；[Efficiently Scaling Transformer Inference](https://arxiv.org/abs/2211.05102) 对 Prefill 与 Decode 两个阶段的划分；淘汰与量化两步依据原书第 22.8 节、[StreamingLLM](https://arxiv.org/abs/2309.17453)（开头 4 个 sink token + 滑动窗口）、[H2O](https://arxiv.org/abs/2306.14048)（累计注意力、最近与重要位置各占一半预算）与 [KIVI](https://arxiv.org/abs/2402.02750)（K 按通道、V 按 token，min-max 非对称量化），2026-12-08 核对。
 
 ## KV 架构对照（原书第 22、23、30 章，DeepSeek-V2 论文）
 
@@ -207,6 +236,8 @@ MLA：  bytes = B × L × T × (d_c + d_h^R) × b      latent 与共享的 RoPE 
 已逐字节核对：原书第 23 章（32 层、d_h = 128、1024 token、2 字节）MHA 536,870,912 B = 512 MiB、GQA-8 128 MiB、MQA 16 MiB；第 22 章 Llama 2 7B 每 token 524,288 B = 512 KiB，4096 token 2 GiB。只有 W_K、W_V 随 KV 头数变化：H_Q = 32 时注意力投影参数 MHA 4D²、GQA-8 2.5D²、MQA 2.0625D²。页面用二进制单位（1 KiB = 1024 B）。
 
 **MHA / GQA / MQA**（玩具：T = 4、D = 4、H = 4 个 Query 头、d = 2，因果 Mask）：Query 头 h 读第 g(h) = ⌊h / (H/G)⌋ 组 K/V，G ∈ {4, 2, 1}。共享的 K/V 投影按 GQA 论文的转换方式由组内各头取平均得到；论文之后还会以约 5% 的原预训练算力继续训练，本页没有，所以 GQA/MQA 的输出不代表转换后的效果。按组查表与“把每组 K/V 显式复制给每个 Query 头”的参考计算（复用 `attention.ts` 的独立实现）比较，容差 1e-12；复制只用于核对，不是推荐的存储方式。打分次数 H × T(T+1)/2 = 40 与 G 无关，缓存每 token 每层 2Gd 个数。
+
+**从 MHA 检查点转换的三种起点**（第 2 步下方）：每组共享的 K/V 投影分别取组内各头投影的平均、组内第一个头、固定种子的随机矩阵（GQA 论文 §2.1 的消融），都不继续训练。在同一输入上比较 Σ_h ‖X W_h − X Ŵ_g(h)‖²（K、V 合计）与输出相对原 MHA 的最大差。因为 X W 对 W 是线性的，组内取平均的投影给出的 K、V 正是各头 K、V 的平均，平方差和最小；G = 4 时每组只有一个头，取平均与取第一个头都原样保留它，只有随机初始化丢掉原来的 K、V。继续训练之后哪种更好来自论文的实验，本页不训练。
 
 **MLA**（玩具：d_c = 3、d_h^R = 2，RoPE θ = 1）。论文用列向量 W h；本页转写为行向量：
 
@@ -303,7 +334,7 @@ O_i = a′ / l′                       完成所有块后
 
 ## P1 八组机制实验
 
-以下实现均为行向量、浏览器 float64 的前向计算或给定样本的标量目标，不运行模型训练。每组六步的所有张量、图形与预测结果都消费同一纯数值模块。`#lab=` v1 状态按主题白名单校验输入长度、有限数值、参数范围/步长、版本和链接长度；不保存待执行预测或私人笔记。
+以下实现均为行向量、浏览器 float64 的前向计算或给定样本的标量目标，不运行模型训练。每组六到八步的所有张量、图形与预测结果都消费同一纯数值模块。`#lab=` v1 状态按主题白名单校验输入长度、有限数值、参数范围/步长、版本和链接长度；不保存待执行预测或私人笔记。
 
 ### LayerNorm、RMSNorm、Softmax
 
@@ -311,7 +342,9 @@ O_i = a′ / l′                       完成所有块后
 
 ε 始终正并在根号内，因此常量向量的 z=0，非退化 z 的方差是 σ²/(σ²+ε)，不强行声称等于1。共同平移对固定ε的LN和Softmax不改变结果，对RMS一般会改变；正倍缩放在固定ε下也不能普遍声称完全不变。Softmax 将同一组数字重新解释为候选分数，先除正温度，再加Mask、减最大值、指数归一化。全部屏蔽不构成合法概率分布，本工具显式返回零向量并标记。
 
-依据：[LayerNorm §3](https://arxiv.org/html/1607.06450v1)、[RMSNorm §4](https://arxiv.org/html/1910.07467v1)、[PyTorch LayerNorm](https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html)、[Softmax](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Softmax.html)。
+**LN 与 BN**（第 6 步）：三行的小批，第 0 行是当前输入 x，第 1、2 行固定为 [10, 6, 2, 4] 与 [−4, 8, 4, 0]，第 1 行的 d0 可编辑。LayerNorm 对每一行沿特征轴统计（同上）；BatchNorm 训练模式对每个特征沿 batch 轴统计：μ_d = mean_b X[b, d]，σ²_d = mean_b (X[b, d] − μ_d)²（除以 B），再 (X[b, d] − μ_d)/√(σ²_d + ε)。推理模式改用存下的 running mean [8, 5, 4, 4] 与 running var [60, 6, 3, 10]（教学常数，不是测量值）。只把第 1 行的 d0 加 10：第 0 行的 LN 输出与 BN 推理输出不变，BN 训练输出改变。省略 γ、β 与 running 统计的动量更新；BN 论文推理用总体统计并对方差乘 m/(m − 1)，框架通常用滑动平均。
+
+依据：[BatchNorm Alg. 1–2](https://arxiv.org/abs/1502.03167)、[LayerNorm §3](https://arxiv.org/html/1607.06450v1)、[RMSNorm §4](https://arxiv.org/html/1910.07467v1)、[PyTorch LayerNorm](https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html)、[Softmax](https://docs.pytorch.org/docs/2.15/generated/torch.nn.Softmax.html)。
 
 ### FFN、残差与 Dropout
 
@@ -339,7 +372,11 @@ LoRA行向量：Y=XW0+(α/r)XAB，A:[D,r]、B:[r,K]，ΔW=(α/r)AB；与 X(W0+Δ
 
 按token ID排列概率区间，固定LCG种子得到u∈[0,1)，用严格累计概率>u选token。两步树第一步用当前温度分布，不做K/P，条件行为 [[0.4,0.3,0.3],[0.9,0.05,0.05],[0.5,0.25,0.25]]。默认第一步[0.5,0.3,0.2]时Greedy=aa，联合0.2；Beam-2=ba，联合0.27，穷举九路径核对。固定长度2，无EOS或长度惩罚，不推广为Beam必得全局最优。
 
-依据：[Nucleus Sampling](https://arxiv.org/abs/1904.09751)、[Transformers实现](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py)、[官方生成策略](https://huggingface.co/docs/transformers/main/en/generation_strategies)。
+重复惩罚作用在一段固定的已生成文本 a a b 上，单独演示，前几步的分布不施加惩罚。出现过的 token 每个只罚一次：正 logit 除以 θ、负 logit 乘以 θ（原书 B.9 代码与 Transformers 的 RepetitionPenaltyLogitsProcessor），θ > 1 时总是压低；同时算出 CTRL 公式字面上一律除以 θ 的结果，负 logit 反而被抬高。存在与频率惩罚为 z − α_f·count − α_p·1[count > 0]。Transformers 默认把 prompt 也算作已出现，本页只算 a a b。
+
+长度归一化只比较三个已完成的候选 a EOS、b c EOS、b c a EOS：第一个 token 的概率来自当前分布，其余条件概率固定，不做完整的束搜索。分数为原书的 log P / |Y|^α 与 GNMT 式 14 的 log P / ((5 + |Y|)/6)^α，同分取更短的候选。log P < 0，α 越大，长序列的分数越接近 0，越占便宜；α = 0 就是不归一化。本页据此修正英文版 B.7.3“α 越大对长度惩罚越重”的说法。
+
+依据：[CTRL §4.1](https://arxiv.org/abs/1909.05858)、[GNMT §7](https://arxiv.org/abs/1609.08144)、[Nucleus Sampling](https://arxiv.org/abs/1904.09751)、[Transformers实现](https://github.com/huggingface/transformers/blob/main/src/transformers/generation/logits_process.py)、[官方生成策略](https://huggingface.co/docs/transformers/main/en/generation_strategies)。
 
 ### 偏好学习、PPO、DPO 与 GRPO
 
@@ -361,7 +398,9 @@ Infini每段2token：先从上一段M,z读取A_mem，再计算当前段因果Sof
 
 碰撞例子使用两行相同Key，V历史 [[1,0],[0,1]] 与 [[0.5,0.5],[0.5,0.5]] 得到相同S/z；证明本例压缩有损，不声称整个架构任务质量排序。
 
-依据：[Longformer](https://arxiv.org/html/2004.05150v2)、[Linear Attention Eq.7–12](https://arxiv.org/html/2006.16236v3)、[Infini Eq.3–6](https://arxiv.org/html/2404.07143v1)。
+多层感受野（第 7 步）另取长度 12 的序列。一层的连接图是因果窗口 w（含自身）加上可选的随机连接：每个 Query 额外连 r ∈ {0, 1, 2} 个窗口外的更早 Key（固定种子，r = 1 的连接包含在 r = 2 里）。叠 L 层后，最后一个位置能收到信息的位置数按图上的路径实际计数，没有随机连接时与 1 + L(w − 1)（不超过 12）一致。另算双向窗口加全局 token 时任意两点之间的最多跳数，以及 32 层、w = 4096 时 1 + L(w − 1) = 131041 的理论范围。理论上可达不等于信息被可靠地传过去。Longformer 写作 ℓ × w，与 1 + L(w − 1) 只差计数口径。
+
+依据：[Longformer §3.1](https://arxiv.org/html/2004.05150v2)、[BigBird §2](https://arxiv.org/abs/2007.14062)、[Linear Attention Eq.7–12](https://arxiv.org/html/2006.16236v3)、[Infini Eq.3–6](https://arxiv.org/html/2404.07143v1)。
 
 ### SSM 与 Mamba
 
@@ -371,4 +410,23 @@ Infini每段2token：先从上一段M,z读取A_mem，再计算当前段因果Sof
 
 固定参数的两步历史 [1,0] 与 [2,−λ]，λ=exp(ΔA)，在相同初始状态下得到相同最终状态；展示固定状态的碰撞。与因果Attention并列只对照历史访问机制，不判等、不排序。省略Mamba卷积、门控与扩展投影，未复现完整模型或GPU扫描性能。
 
-依据：[Mamba Eq.1–4、Algorithm2](https://arxiv.org/html/2312.00752v2)。上述P1来源于2026-11-08在线核对，图文和教学数值自行编写。
+依据：[Mamba Eq.1–4、Algorithm2](https://arxiv.org/html/2312.00752v2)。上述P1来源于2026-11-08在线核对，图文和教学数值自行编写；LN 与 BN、重复惩罚与长度归一化、多层感受野三步于 2026-12-08 核对。
+
+### 测试时计算（补充实验，原书第 31 章）
+
+一道有固定答案集合的题，每次采样独立地来自同一个答案分布 [正确, 常见错误 A, 常见错误 B, 分散的错误]；分散的错误两两不同，各得一票。
+
+```text
+pass@N（核对器完美）        1 − (1 − p)^N
+无偏估计（n 次里 c 次对）    1 − Π_{i=n−c+1..n} (1 − k/i)      Codex 论文式 1 的稳定写法
+代入估计                    1 − (1 − c/n)^k                   平均偏低
+多数投票                    枚举 c + a + b + s = N 的全部计数与多项式权重；并列时在并列答案中均匀随机选
+核对器（检出率 a，误放率 b） q = pa + (1 − p)b
+                            P = (1 − (1 − q)^N) · pa/q + (1 − q)^N · p(1 − a)/(1 − q)
+N → ∞ 的极限                pa / (pa + (1 − p)b)
+token 账本                  N × 每次回答的长度
+```
+
+错误答案集中在 A 上、正确率又低于 A 时，多数投票的正确率随 N 下降（越投越错）。只改核对器的检出率，多数投票曲线不变。限制：真实模型的多次回答常共享同一种错误，相关性会让收益变小；开放式回答要先规范化；成本只数生成 token，不含预填、缓存、延迟与价格。
+
+依据：原书第 31.2、31.4 节；[Self-Consistency §2](https://arxiv.org/abs/2203.11171)、[Codex §2.1 与附录 A](https://arxiv.org/abs/2107.03374)、[DeepSeek-R1](https://arxiv.org/html/2501.12948v1)，2026-12-08 核对。

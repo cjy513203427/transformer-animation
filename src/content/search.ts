@@ -225,6 +225,8 @@ const TOPIC_ALIASES: Record<TopicId, string> = {
   'prompt-chain': 'prompt engineering few-shot zero-shot chain 提示工程 提示词 示例 提示链',
   'prompt-vote': 'self-consistency voting majority 答案投票 自洽 多次采样',
   'prompt-search': 'cot tot react chain of thought tree of thoughts 思维链 思路搜索 回溯',
+  'test-time':
+    'test-time compute inference scaling pass@k best-of-n majority vote self-consistency verifier thinking budget 测试时计算 推理预算 多次采样 多数投票 核对器 思考预算',
   context: 'context extension pi position interpolation ntk-aware yarn rope 上下文扩展 长上下文 外推 插值',
   memory: 'sparse attention linear attention infini-attention sliding window longformer 稀疏 滑动窗口 线性 压缩记忆',
   moe: 'moe mixture of experts router top-k shared expert capacity drop aux loss deepseek mixtral switch 混合专家 路由 共享专家 容量 丢弃 辅助损失 专家并行',

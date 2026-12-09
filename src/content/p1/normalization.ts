@@ -5,14 +5,15 @@ import { BOOK } from '../book';
 import { choice, field, lesson, type TopicDefinition } from './types';
 import { T } from '../../i18n';
 const ln = 'https://docs.pytorch.org/docs/2.15/generated/torch.nn.LayerNorm.html',
-  rms = 'https://arxiv.org/html/1910.07467v1';
+  rms = 'https://arxiv.org/html/1910.07467v1',
+  bn = 'https://arxiv.org/abs/1502.03167';
 export default {
   id: 'normalization',
   path: '/normalization',
   title: T('归一化：缩放和概率是一回事吗？'),
   chapter: T('第 6 章'),
   intro: T(
-    '这一页从原书 6.2.4 的四个数 [22, 5, 6, 8] 出发。你会亲手算出平均值和方差，用它们做 LayerNorm 和 RMSNorm，再让 Softmax 把分数变成概率。最后给整行加上同一个数，看看哪些结果会变、哪些不会。',
+    '这一页从原书 6.2.4 的四个数 [22, 5, 6, 8] 出发。你会亲手算出平均值和方差，用它们做 LayerNorm 和 RMSNorm，再让 Softmax 把分数变成概率。接着把这一行放进一个 batch，比较 LayerNorm 和 BatchNorm 各沿哪个轴统计。最后给整行加上同一个数，看看哪些结果会变、哪些不会。',
   ),
   question: T('这一页想弄明白：一行数字怎样被整理到合适的尺度，或变成概率'),
   headline: T('先把一行数字拉回统一的尺度，再把分数变成概率。'),
@@ -56,9 +57,10 @@ export default {
         { value: 1, label: T('屏蔽最后一项') },
         { value: 2, label: T('全部屏蔽') },
       ],
-      [4, 5],
+      [4, 6],
     ),
-    field('shift', T('已执行平移 c'), 0, -3, 3, 0.25, [5]),
+    field('neighbor', T('token 1 的 d0'), 10, -32, 32, 1, [5]),
+    field('shift', T('已执行平移 c'), 0, -3, 3, 0.25, [6]),
   ],
   steps: [
     lesson({
@@ -146,9 +148,33 @@ export default {
       book: [T('第 6.3.4 节 · Softmax 手算示例'), BOOK.ch06],
     }),
     lesson({
+      name: T('LN 与 BN'),
+      title: T('LayerNorm 与 BatchNorm：沿哪个轴统计'),
+      symbols: normalizationSymbols[5],
+      formula: String.raw`\mu^{LN}_t=\frac1D\sum_{i}x_{t,i},\qquad \mu^{BN}_i=\frac1B\sum_{t}x_{t,i}`,
+      explanation: (c) =>
+        T(
+          '把输入放进一个 3 个 token 的 batch：token 0 就是前几步那一行。LayerNorm 沿每一行（特征轴）统计，token 0 的输出只取决于它自己，d0 是 {#0}，和第 2 步一样。BatchNorm 沿每一列（batch 轴）统计：d0 这一列的均值是 {#1}、方差是 {#2}，token 0 的训练输出 d0 是 {#3}。把 token 1 的 d0 加 10，token 0 的 LN 输出变化 {#4}，BN 训练输出却变化 {#5}：同一个 token 的结果取决于同一个 batch 里还有谁。推理时 BN 改用训练中累积的运行均值和方差，d0 是 {#6}，不再受同 batch 影响（变化 {#7}），但和训练时的输出不同。语言模型的序列长短不一，生成时一次常常只算一个新 token，按 token 自己统计的 LayerNorm 更合适。',
+          fmt(c.metric(T('token 0 的 LN 输出 d0'))),
+          fmt(c.metric(T('d0 列的 batch 均值'))),
+          fmt(c.metric(T('d0 列的 batch 方差'))),
+          fmt(c.metric(T('token 0 的 BN 训练输出 d0'))),
+          fmt(c.metric(T('token 1 的 d0 加 10：token 0 的 LN 变化'))),
+          fmt(c.metric(T('token 1 的 d0 加 10：token 0 的 BN 训练变化'))),
+          fmt(c.metric(T('token 0 的 BN 推理输出 d0'))),
+          fmt(c.metric(T('token 1 的 d0 加 10：token 0 的 BN 推理变化'))),
+        ),
+      prompt: T('只改 batch 里另一个 token，这个 token 的 LayerNorm 输出会变吗？BatchNorm 呢？'),
+      takeaway: T(
+        'LayerNorm 在一个 token 的特征之间统计，与 batch 里的其他 token 无关；BatchNorm 在 batch 的同一特征之间统计，训练和推理用的统计量不同。',
+      ),
+      book: [T('第 6.2.6 节 · 为什么叫“Layer”Norm？'), BOOK.ch06],
+      source: [T('BatchNorm 原论文 Alg. 1–2'), bn],
+    }),
+    lesson({
       name: T('平移对照'),
       title: T('整行加同一个数：谁变，谁不变？'),
-      symbols: normalizationSymbols[5],
+      symbols: normalizationSymbols[6],
       formula: String.raw`LN(x+c)=LN(x),\quad softmax(x+c)=softmax(x)`,
       explanation: (c) =>
         T(
@@ -184,6 +210,7 @@ export default {
     { title: T('LayerNorm 原论文 §3'), url: 'https://arxiv.org/html/1607.06450v1' },
     { title: T('PyTorch LayerNorm：方差与 ε 约定'), url: ln },
     { title: T('RMSNorm 原论文 §4'), url: rms },
+    { title: T('BatchNorm 原论文 Alg. 1–2'), url: bn },
     {
       title: 'PyTorch Softmax',
       url: 'https://docs.pytorch.org/docs/2.15/generated/torch.nn.Softmax.html',
@@ -192,7 +219,9 @@ export default {
   limits: [
     T('ε 使用明确的教学选项，不声称是所有模型的默认值。'),
     T('全部屏蔽时不存在合法概率分布；本工具返回零向量，避免 NaN。'),
-    T('没有 BatchNorm、运行均值或训练更新；小向量不表示真实语义。'),
+    T(
+      'BatchNorm 一步只演示前向归一化：运行均值和方差是给定的教学常数，没有动量更新，也没有训练；小向量不表示真实语义。',
+    ),
   ],
   bookNotes: [
     T(
@@ -202,5 +231,8 @@ export default {
       '书中 6.2.4 的手算保留两位小数（σ² ≈ 47.19，结果 [1.71, −0.76, −0.62, −0.33]）；本页 ε = 0.00001 时显示 [1.711, −0.764, −0.619, −0.328]，与书中配图的 4 位小数一致。',
     ),
     T('RMSNorm 不在原书第 6 章内；本页把它作为 LayerNorm 的对照补充，公式按 RMSNorm 原论文。'),
+    T(
+      '原书 6.2.6 和附录 C.5 第 18 问比较了 BatchNorm 与 LayerNorm，但没有画出各自的统计轴；本页用一个 3 × 4 的 batch 把两条轴都算出来。附录 C.5 第 19 问的中文版把 Post-Norm 写成 x + LN(SubLayer(x))，应为 LN(x + SubLayer(x))，英文版写对了。LN 与 BN 一步于 2026-12-08 对照原书 6.2.6、附录 C.5 中英文版与 BatchNorm 原论文核对。',
+    ),
   ],
 } satisfies TopicDefinition;

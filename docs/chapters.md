@@ -21,13 +21,16 @@ SSM / Mamba 实验的“进一步理解”链接到 `/post-transformer#family-rw
 
 ## 知识笔记与补充实验
 
-笔记内容在 `src/content/notebook.ts`，归属页面在 `src/content/experimentLinks.ts`，由 `src/components/RelatedNotes.tsx` 渲染在该页的“进一步理解”中（标题、两段解释、适用边界）。P0 实验、P1 实验与完整前向页共用这个面板；`tests/notebook.spec.ts` 检查 26 条笔记都能在对应页面读到。
+笔记内容在 `src/content/notebook.ts`，归属页面在 `src/content/experimentLinks.ts`，由 `src/components/RelatedNotes.tsx` 渲染在该页的“进一步理解”中（标题、两段解释、适用边界）。P0 实验、P1 实验与完整前向页共用这个面板；`tests/notebook.spec.ts` 检查 32 条笔记都能在对应页面读到。
+
+2026-12-08 新增六条，书中没有公式或说法不同的地方按原论文补，来源在 `NOTE_SOURCES`：Bigram（第 2.2 节，书中没有这个词，例子以更长前缀为条件；按 Jurafsky & Martin 第 3 章）、SwiGLU（中文版 7.7.3 / 英文版 7.8.1，书中只给 Llama 的维度；按 Shazeer 2020 与 Llama 参考代码推出 11008）、Perplexity（中文版 19.3 / 英文版附录 C 第 11 问）、过拟合（中文版附录 C 第 23 问把验证 loss 停滞也算信号，英文版 19.11 要求回升）、FlashAttention-2 的循环顺序（第 21.5 节只有一句；按 FlashAttention-2 论文 §3）、IPO 与 KTO（中文版 29.6 / 英文版 29.5 只有文字对比；按两篇原论文的目标函数）。
 
 补充实验（`src/content/p1/learning.ts`、`learningFrames.ts`，数值在 `src/math/learning.ts`）：
 
 - 训练一步：固定 h:[1,2]、W:[2,3]，单样本交叉熵与 SGD。梯度与中心差分核对；所有 logits 同加常数不改变更新。只训练输出投影，不是完整 Transformer 反向；梯度怎样穿过一层 Attention 见 `/attention` 的“反向传播”层次（[数学说明](math.md#反向传播穿过-attention原书第-159127217-节)）。
 - 策略更新：两个完整回答作为终止动作，按 π_old 精确枚举期望；梯度含 PPO 裁剪项与对 π_ref 的完整 KL，与差分核对；完整期望下价值基线平移不改变更新。未实现逐 token GAE 与 Critic 训练。DPO 步骤固定 A 为 chosen。
 - 学习率轨迹与计算账本（训练实验的“进一步理解”）：`L(w)=w²/2`、`w₀=2` 的 12 步 SGD，可选 3 步 Warmup 加余弦衰减；稠密模型粗估 `C≈6ND`。数值仍随 `#lab=` 分享。
+- 测试时计算（`/test-time-compute`，第 31 章；`src/math/p1/testTime.ts`、`src/content/p1/testTime.ts`）：给定答案分布下 pass@N、多数投票、核对器选法与 token 账本的精确计算，公式与限制见[数学说明](math.md#测试时计算补充实验原书第-31-章)。原书没有 pass@k 与 Self-Consistency 这两个名称；中文版 31.2.3 的“总性能 = 模型能力 × f(推理计算量)”是示意式，没有拟合，本页不用它计算。
 - 提示链、投票、思路搜索：模板字段、手工候选与固定访问顺序，浏览器做精确算术核对。投票对照比较的是选出的答案（平局单独标记），不是票数；票数比例不称为正确率或置信度。
 
 ## 分词、优化器与上下文扩展

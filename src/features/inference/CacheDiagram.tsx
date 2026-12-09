@@ -6,7 +6,18 @@ import {
   type Generation,
   type Slot,
 } from '../../math/inference';
-import { PROMPT } from '../../state/inference';
+import { PROMPT, type InferenceState } from '../../state/inference';
+import { policyName } from './cacheLabels';
+import {
+  attendSubset,
+  cacheHistory,
+  evictionReports,
+  HEAD_DIM,
+  HISTORY,
+  OUTLIER_CHANNEL,
+  quantizeMatrix,
+} from '../../math/cacheBudget';
+import { formatNumber as fmt } from '../../math/attention';
 import { T } from '../../i18n';
 
 type Kind =
@@ -27,7 +38,13 @@ type Kind =
   | 'real'
   | 'pad'
   | 'padmask'
-  | 'padread';
+  | 'padread'
+  | 'kept'
+  | 'evicted'
+  | 'weight'
+  | 'score'
+  | 'value'
+  | 'outlier';
 
 interface Cell {
   text: string;
@@ -59,6 +76,10 @@ const LEGEND: Partial<Record<Kind, string>> = {
   pad: T('PAD：只为凑齐长度；“·”后面是它的位置编号'),
   padmask: T('PAD 已屏蔽：Softmax 之前设为 −∞，权重为 0'),
   padread: T('PAD 被读到：它的 V 混进了这一行的结果'),
+  kept: T('留下：仍在缓存里；数字是在留下的位置里重新归一化后的权重'),
+  evicted: T('淘汰：已从缓存删除，新 Query 读不到'),
+  score: T('累计注意力：此前所有 Query 分给这个位置的权重之和'),
+  outlier: T('离群通道：每个 token 在这一维都在 10 附近'),
 };
 
 function Grid({
@@ -131,6 +152,8 @@ export function CacheDiagram({
   training,
   invalidation,
   padding,
+  evict,
+  quant,
 }: {
   step: number;
   generation: Generation;
@@ -143,6 +166,8 @@ export function CacheDiagram({
     revealed: boolean;
   };
   padding: BatchRowResult[];
+  evict: InferenceState['evict'];
+  quant: InferenceState['quant'];
 }) {
   const cached = generation.tokens.slice(0, PROMPT.length + decodeSteps);
   const positions = cached.map((id, p) => ({ label: name(id), sub: `pos ${p}` }));
@@ -274,7 +299,7 @@ export function CacheDiagram({
         }))}
       />
     );
-  } else {
+  } else if (step === 6) {
     title = T('同一批的两条序列：PAD 只为凑齐长度');
     const b = padding[1];
     const slots = b.batch.slots;
@@ -312,6 +337,75 @@ export function CacheDiagram({
               return j > i ? { text: T('未来'), kind: 'masked' } : { text: 'PAD', kind: 'padmask' };
             }),
           }))}
+        />
+      </div>
+    );
+  } else if (step === 7) {
+    const history = cacheHistory();
+    const { full, accumulated, reports } = evictionReports(history, evict.budget);
+    const chosen = reports.find((r) => r.policy === evict.policy)!;
+    // Softmax over the kept entries only: their weights grow to fill what the evicted ones held.
+    const kept = attendSubset(history.q[HISTORY - 1], history.k, history.v, chosen.kept).weights;
+    const renormalized = new Map(chosen.kept.map((j, i) => [j, kept[i]] as const));
+    title = T('缓存只留 {#0} 个条目：新 Query 还能读到哪些位置', evict.budget);
+    content = (
+      <Grid
+        caption={T('新 Query（位置 {#0}）读缓存：完整缓存与淘汰后的权重', HISTORY - 1)}
+        corner={T('行 ↓ 位置 →')}
+        columns={full.weights.map((_, j) => ({ label: String(j) }))}
+        rows={[
+          {
+            label: T('累计注意力'),
+            note: T('H2O 用它挑位置'),
+            cells: accumulated.map((a): Cell => ({ text: fmt(a, 2), kind: 'score' })),
+          },
+          {
+            label: T('完整缓存'),
+            note: T('16 个位置都在'),
+            cells: full.weights.map((p): Cell => ({ text: pct(p), kind: 'weight' })),
+          },
+          {
+            label: policyName(evict.policy),
+            note: T('保住 {#0} 的注意力', pct(chosen.coverage)),
+            cells: full.weights.map((_, j): Cell =>
+              renormalized.has(j)
+                ? { text: pct(renormalized.get(j)!), kind: 'kept' }
+                : { text: T('丢弃'), kind: 'evicted' },
+            ),
+          },
+        ]}
+      />
+    );
+  } else {
+    const history = cacheHistory();
+    const restored = quantizeMatrix(history.k, quant.bits, quant.keyAxis).restored;
+    const channels = Array.from({ length: HEAD_DIM }, (_, d) => d);
+    const kind = (d: number): Kind => (d === OUTLIER_CHANNEL ? 'outlier' : 'value');
+    const grid = (matrix: number[][]) =>
+      channels.map((d) => ({
+        label: `d${d}`,
+        cells: matrix.map((row): Cell => ({ text: fmt(row[d], 2), kind: kind(d) })),
+      }));
+    title = T('K 的 16 个 token × 4 个通道：原值与 {#0} bit 还原值', quant.bits);
+    const restoredCaption =
+      quant.keyAxis === 'token'
+        ? T('按 token 分组（每列一组）还原后的 K')
+        : T('按通道分组（每行一组）还原后的 K');
+    content = (
+      <div className="inf-pad-tables">
+        <p className="exp-caption">{T('K 原值：行是通道，列是 token')}</p>
+        <Grid
+          caption={T('K 原值：行是通道，列是 token')}
+          corner={T('通道 ↓ token →')}
+          columns={history.k.map((_, t) => ({ label: String(t) }))}
+          rows={grid(history.k)}
+        />
+        <p className="exp-caption">{restoredCaption}</p>
+        <Grid
+          caption={restoredCaption}
+          corner={T('通道 ↓ token →')}
+          columns={history.k.map((_, t) => ({ label: String(t) }))}
+          rows={grid(restored)}
         />
       </div>
     );

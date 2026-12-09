@@ -6,14 +6,15 @@ import { choice, field, lesson, type TopicDefinition } from './types';
 import { T } from '../../i18n';
 const LONGFORMER = 'https://arxiv.org/html/2004.05150v2',
   LINEAR = 'https://arxiv.org/html/2006.16236v3',
-  INFINI = 'https://arxiv.org/html/2404.07143v1';
+  INFINI = 'https://arxiv.org/html/2404.07143v1',
+  BIGBIRD = 'https://arxiv.org/abs/2007.14062';
 export default {
   id: 'memory',
   path: '/attention-variants',
   title: T('历史访问：稀疏连接与压缩状态'),
   chapter: T('第 24 章'),
   intro: T(
-    '同一份 Q、K、V，先用完整 Attention 算一遍，再只看一个滑动窗口算一遍，比一比差在哪里。接着一步步核对线性 Attention 的状态递推和 Infini-attention 的分段记忆，看看“少连几条线”和“把历史压缩”各要付出什么代价。',
+    '同一份 Q、K、V，先用完整 Attention 算一遍，再只看一个滑动窗口算一遍，比一比差在哪里。接着一步步核对线性 Attention 的状态递推和 Infini-attention 的分段记忆，看看“少连几条线”和“把历史压缩”各要付出什么代价。最后数一数：叠几层之后窗口能看多远，随机和全局连接又怎样缩短跳数。',
   ),
   question: T('这一页想弄明白：历史太长时，怎样少看一些，或把它压缩起来'),
   headline: T('历史太长时，要么只看一部分，要么压缩成一个小状态：两种省法，代价不同。'),
@@ -38,7 +39,7 @@ export default {
   input: [1, 0, 0, 1, 1, 1, -1, 0.5],
   inputNames: ['t0·d0', 't0·d1', 't1·d0', 't1·d1', 't2·d0', 't2·d1', 't3·d0', 't3·d1'],
   fields: [
-    field('window', T('因果窗口 w'), 2, 1, 4, 1, [1, 5]),
+    field('window', T('因果窗口 w'), 2, 1, 4, 1, [1, 5, 6]),
     field('gate', T('记忆门 logit β'), 0, -4, 4, 0.5, [4]),
     choice(
       'delta',
@@ -50,6 +51,8 @@ export default {
       ],
       [4],
     ),
+    field('layers', T('层数 L'), 3, 1, 11, 1, [6]),
+    field('random', T('每个 Query 的随机连接 r'), 1, 0, 2, 1, [6]),
   ],
   steps: [
     lesson({
@@ -129,11 +132,36 @@ export default {
       symbols: memorySymbols[5],
       formula: String.raw`M_{new}=M_{old}+\phi(K)^T(V-\widehat V_{old})`,
       explanation: T(
-        '表中两段历史的 V 不同，压缩后的 S 和 z 却完全相同，之后读出时就无法区分它们。原书 24.9 的误区 3 也提醒：Infini Attention 不能无损记住所有历史。最后先预测：只扩大窗口，当前稀疏输出会不会变？',
+        '表中两段历史的 V 不同，压缩后的 S 和 z 却完全相同，之后读出时就无法区分它们。原书 24.9 的误区 3 也提醒：Infini Attention 不能无损记住所有历史。',
       ),
       prompt: T('两段不同的历史压到同一个状态后，还能恢复各自的值吗？'),
       takeaway: T('固定大小的状态会丢信息；能算更长的序列，不等于能可靠记住。'),
       book: [T('第 24.9 节 · 常见误区'), BOOK.ch24],
+    }),
+    lesson({
+      name: T('多层感受野'),
+      title: T('叠几层能看多远：窗口、随机与全局连接'),
+      symbols: memorySymbols[6],
+      formula: String.raw`R(L)=\min\bigl(N,\ 1+L(w-1)\bigr)`,
+      explanation: (c) =>
+        T(
+          '一层窗口只看最近 w = {#0} 个位置（含自身）。可第 2 层读到的是第 1 层已经混合过的结果，所以每多一层，最后一个位置间接看到的范围就往前推 w − 1 个：L = {#1} 层后是 1 + L(w − 1) = {#2}，序列只有 12 个位置，到 12 封顶。书中 Mistral 7B 的例子是 32 层、w = 4096，理论范围约 {#3} 个 token；这只是信息能流过去的上限，不代表模型真能用好这么远的内容。最后一个位置看全 12 个位置要几层：只用窗口是 {#4}；每个 Query 再加随机的远距离连接（Query→Key：{#5}），是 {#6}。BigBird 的全局 token 在双向编码器里既看所有位置、也被所有位置看，任意两个位置最多 {#7} 跳；因果设定下它只能被后面的位置看到，自己看不到后面，当不了中转站：窗口加上它是 {#8}。最后先预测：只扩大窗口，前面那个四位置例子的稀疏输出会不会变？',
+          fmt(c.config.window),
+          fmt(c.metric(T('层数 L'))),
+          fmt(c.metric('1 + L(w−1)')),
+          fmt(c.metric(T('32 层、w = 4096 的理论范围'))),
+          c.text(T('看全 12 个位置：因果窗口')),
+          c.text(T('随机连接 Query→Key')),
+          c.text(T('看全 12 个位置：窗口 + 随机')),
+          fmt(c.metric(T('双向 + 全局：任意两点最多跳数'))),
+          c.text(T('看全 12 个位置：窗口 + 全局（因果）')),
+        ),
+      prompt: T('窗口 w = 2 时，要叠几层，最后一个位置才能间接看到第一个位置？'),
+      takeaway: T(
+        '多层堆叠让窗口的感受野按 1 + L(w − 1) 增长；随机与全局连接用少数远边缩短跳数，但这只是信息流的上限，不是模型能力的保证。',
+      ),
+      book: [T('第 24.3.1 节 · 多层后的感受野'), BOOK.ch24],
+      source: ['BigBird §2', BIGBIRD],
     }),
   ],
   examples: [
@@ -152,16 +180,23 @@ export default {
     { title: 'Longformer §3', url: LONGFORMER },
     { title: 'Linear Attention Eq.7–12', url: LINEAR },
     { title: 'Infini-attention Eq.3–6', url: INFINI },
+    { title: 'BigBird §2', url: BIGBIRD },
   ],
   limits: [
     T('窗口只是稀疏连接示例，没有实现完整 Longformer 或块稀疏 GPU kernel。'),
     T('Infini 的片段长度固定2；初始空记忆分母为0时返回零。分段更新不逐 token 读取新记忆。'),
     T('本页保留过程数据以便核对，不是节省内存的运行时；不测量 GPU 吞吐。'),
+    T(
+      '多层感受野一步只数 Mask 的可达性，也就是信息能流到哪里，不做数值计算。随机连接按种子生成、每层相同；BigBird 原文按块组织窗口、随机与全局连接，本页按单个位置连。',
+    ),
   ],
   bookNotes: [
     T(
       '原书 24.8.2 的 w = 3 计算量是粗略估算：因果窗口下前两个位置的可见邻居不足 3 个，实际配对更少。',
     ),
     T('原书 24.8 只数主要矩阵乘法，是理论估算；本页同样只核对数学结果，不测量运行时间。'),
+    T(
+      'Longformer 论文把 ℓ 层后的感受野写成 ℓ × w，w 是前后合计的窗口宽度；书中 24.3.1 的 1 + L(w − 1) 把当前位置算进 w。两者只是 w 的定义和是否计入自身不同，本页按书中定义计算。多层感受野一步于 2026-12-08 对照原书第 24 章中英文版、Longformer 与 BigBird 核对。',
+    ),
   ],
 } satisfies TopicDefinition;

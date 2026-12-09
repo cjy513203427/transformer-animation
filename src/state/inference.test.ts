@@ -16,6 +16,8 @@ describe('训练与缓存实验的分享状态', () => {
     state.decode = { steps: 5 };
     state.cache = { mode: 'slide', pos: 2, token: 4 };
     state.pad = { side: 'left', maskPad: false, positions: 'slot' };
+    state.evict = { policy: 'h2o', budget: 10 };
+    state.quant = { bits: 4, keyAxis: 'channel' };
     expect(restoreInferenceState(serializeInferenceState(state))).toEqual({
       state,
       warning: null,
@@ -34,8 +36,8 @@ describe('训练与缓存实验的分享状态', () => {
   it('拒绝越界与类型错误', () => {
     const base = initialInferenceState();
     const cases = [
-      { ...base, version: 3 },
-      { ...base, step: 7 },
+      { ...base, version: 4 },
+      { ...base, step: 9 },
       { ...base, view: { ...base.view, speed: 4 } },
       { ...base, train: { ...base.train, pos: 4 } },
       { ...base, train: { ...base.train, token: 6 } },
@@ -50,16 +52,30 @@ describe('训练与缓存实验的分享状态', () => {
       { ...base, pad: { ...base.pad, side: 'middle' } },
       { ...base, pad: { ...base.pad, maskPad: 1 } },
       { ...base, pad: { ...base.pad, positions: 'random' } },
+      { ...base, evict: undefined },
+      { ...base, evict: { ...base.evict, policy: 'lru' } },
+      { ...base, evict: { ...base.evict, budget: 7 } },
+      { ...base, quant: { ...base.quant, bits: 3 } },
+      { ...base, quant: { ...base.quant, keyAxis: 'head' } },
     ];
     for (const value of cases) expect(validateInferenceState(value)).toBeNull();
   });
 
   it('第 1 版链接仍可恢复，补齐场景从原书设定开始', () => {
-    const { pad: _pad, ...rest } = initialInferenceState();
+    const { pad: _pad, evict: _evict, quant: _quant, ...rest } = initialInferenceState();
     const v1 = { ...rest, version: 1, step: 5, decode: { steps: 4 } };
     const restored = restoreInferenceState('#inf=' + encodeURIComponent(JSON.stringify(v1)));
     expect(restored.warning).toBeNull();
     expect(restored.state).toEqual({ ...initialInferenceState(), step: 5, decode: { steps: 4 } });
+  });
+
+  it('第 2 版链接仍可恢复，淘汰与量化场景从默认设定开始', () => {
+    const { evict: _evict, quant: _quant, ...rest } = initialInferenceState();
+    const pad = { side: 'left', maskPad: false, positions: 'slot' } as const;
+    const v2 = { ...rest, version: 2, step: 6, pad };
+    const restored = restoreInferenceState('#inf=' + encodeURIComponent(JSON.stringify(v2)));
+    expect(restored.warning).toBeNull();
+    expect(restored.state).toEqual({ ...initialInferenceState(), step: 6, pad });
   });
 
   it('丢弃白名单之外的字段', () => {
@@ -72,7 +88,7 @@ describe('训练与缓存实验的分享状态', () => {
 
   it('步骤移动不越界，默认状态互不共享引用', () => {
     expect(moveInferenceStep(initialInferenceState(), -1).step).toBe(0);
-    expect(moveInferenceStep(initialInferenceState(), 99).step).toBe(6);
+    expect(moveInferenceStep(initialInferenceState(), 99).step).toBe(8);
     const first = initialInferenceState();
     first.decode.steps = 5;
     expect(initialInferenceState().decode.steps).toBe(3);

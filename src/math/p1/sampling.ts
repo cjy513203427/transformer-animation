@@ -73,6 +73,49 @@ export function searchTree(root: number[]) {
     best: paths[0],
   };
 }
+/** Tokens generated so far in the penalty step: a a b. */
+export const HISTORY = [0, 0, 1];
+export const tokenCounts = (history: number[], vocabulary: number) =>
+  Array.from({ length: vocabulary }, (_, id) => history.filter((t) => t === id).length);
+/**
+ * Repetition penalty as in the book (appendix B.9) and Hugging Face's
+ * RepetitionPenaltyLogitsProcessor: every token seen at least once has a positive logit divided by
+ * θ and a negative logit multiplied by θ, so θ > 1 always lowers it. Counted once per token.
+ */
+export const repetitionPenalty = (logits: number[], counts: number[], theta: number) =>
+  logits.map((z, i) => (counts[i] === 0 ? z : z > 0 ? z / theta : z * theta));
+/** CTRL's formula read literally: divide by θ whatever the sign, which raises a negative logit. */
+export const dividePenalty = (logits: number[], counts: number[], theta: number) =>
+  logits.map((z, i) => (counts[i] === 0 ? z : z / theta));
+/** Presence and frequency penalties: z − α_f·count − α_p·1[count > 0]. */
+export const presenceFrequency = (
+  logits: number[],
+  counts: number[],
+  presence: number,
+  frequency: number,
+) => logits.map((z, i) => z - frequency * counts[i] - (counts[i] > 0 ? presence : 0));
+
+/** Finished hypotheses for length normalization; the first token's probability comes from p. */
+export function lengthCandidates(root: number[]) {
+  return [
+    { label: 'a EOS', tokens: [root[0], 0.3] },
+    { label: 'b c EOS', tokens: [root[1], 0.9, 0.4] },
+    { label: 'b c a EOS', tokens: [root[1], 0.9, 0.55, 0.95] },
+  ].map((c) => ({
+    label: c.label,
+    tokens: c.tokens,
+    length: c.tokens.length,
+    logProb: sum(c.tokens.map(Math.log)),
+  }));
+}
+/** The book's normalization: log P / |Y|^α. Larger α favours longer hypotheses. */
+export const lengthNormalized = (logProb: number, length: number, alpha: number) =>
+  logProb / length ** alpha;
+/** GNMT's length penalty lp(Y) = ((5 + |Y|) / 6)^α (Wu et al. 2016, Eq. 14). */
+export const gnmtPenalty = (length: number, alpha: number) => ((5 + length) / 6) ** alpha;
+/** Index of the best score; ties go to the earlier (shorter) hypothesis. */
+export const best = (scores: number[]) => scores.indexOf(Math.max(...scores));
+
 /**
  * Candidates in the order the filter visits them: positive probabilities from high to low (ties by
  * id), then the ones an earlier filter already removed. `running` comes from the filter itself.
@@ -135,6 +178,28 @@ export function sampling(x: number[], p: Parameters, seed: number): Computation 
     same = x.every((v) => Math.abs(v - x[0]) < 1e-12),
     keptMass = sum(topK.kept.map((id) => prob[id])),
     crossing = filtered.kept.at(-1)!;
+  // Step 7: penalties on the logits for the fixed history a a b, then the same temperature.
+  const counts = tokenCounts(HISTORY, x.length),
+    repeated = repetitionPenalty(x, counts, p.penalty),
+    penalized = presenceFrequency(repeated, counts, p.presence, p.frequency),
+    divided = dividePenalty(x, counts, p.penalty),
+    penalizedProb = softmax(penalized.map((v) => v / p.temperature)),
+    dividedProb = softmax(divided.map((v) => v / p.temperature)),
+    negativeRepeat = x.some((z, i) => counts[i] > 0 && z < 0);
+  // Step 8: three finished hypotheses scored with and without length normalization.
+  const candidates = lengthCandidates(prob),
+    rawScores = candidates.map((c) => c.logProb),
+    scoreAt = (alpha: number) =>
+      candidates.map((c) => lengthNormalized(c.logProb, c.length, alpha)),
+    normalized = scoreAt(p.alpha),
+    gnmt = candidates.map((c) => c.logProb / gnmtPenalty(c.length, p.alpha)),
+    plain = best(rawScores),
+    alphaGrid = Array.from({ length: 2001 }, (_, i) => i / 1000),
+    switchAt = alphaGrid.find((a) => best(scoreAt(a)) !== plain),
+    curves = candidates.map((c) =>
+      sample(0, 2, 81, (a) => lengthNormalized(c.logProb, c.length, a)),
+    ),
+    lowest = Math.min(...curves.flat().map(([, v]) => v));
   return {
     frames: [
       frame(
@@ -270,9 +335,99 @@ export function sampling(x: number[], p: Parameters, seed: number): Computation 
           selected: tree.beam.path,
         },
       },
+      {
+        ...frame(
+          T('出现过的 token 分数变低，再重新算概率'),
+          [
+            {
+              name: T('已生成 a a b 之后的惩罚'),
+              columns: [...NAMES],
+              rows: [
+                T('已出现次数'),
+                'logits',
+                T('重复惩罚（按符号）'),
+                T('再减存在与频率惩罚'),
+                T('惩罚前概率'),
+                T('惩罚后概率'),
+              ],
+              values: [counts, x, repeated, penalized, prob, penalizedProb],
+            },
+            {
+              name: T('对照：一律除以 θ'),
+              columns: [...NAMES],
+              rows: ['logits / θ', T('概率')],
+              values: [divided, dividedProb],
+            },
+          ],
+          [
+            [T('已生成'), 'a a b'],
+            [T('重复惩罚 θ'), p.penalty],
+            [T('存在惩罚'), p.presence],
+            [T('频率惩罚'), p.frequency],
+            [T('a 的概率：惩罚前'), prob[0]],
+            [T('a 的概率：惩罚后'), penalizedProb[0]],
+            [T('一律除以 θ 时 a 的概率'), dividedProb[0]],
+          ],
+          T('本步单独演示：固定的已生成文本是 a a b，前几步的分布没有施加惩罚。'),
+        ),
+        line: {
+          rows: [
+            { label: 'logits', values: x },
+            { label: T('按符号惩罚后'), values: penalized },
+            { label: T('一律除以 θ'), values: divided },
+          ],
+          names: [...NAMES],
+          shared: true,
+          markers: [0, 1, 2].map((row) => ({ row, value: 0, label: '0' })),
+          caption: negativeRepeat
+            ? T(
+                '出现过的候选里有负分：按符号惩罚把它乘以 θ，更负；一律除以 θ 却把它往 0 拉，反而抬高了它。',
+              )
+            : T(
+                '出现过的 a、b 分数为正，两种写法都把它们除以 θ、往 0 拉；没出现过的 c 不变。存在与频率惩罚再往左平移。',
+              ),
+        },
+      },
+      {
+        ...frame(
+          T('已完成的候选：不归一化时短的总占便宜'),
+          [
+            {
+              name: T('三个已完成的候选'),
+              columns: [T('长度 |Y|'), 'log P', 'log P / |Y|^α', 'log P / lp(Y)'],
+              rows: candidates.map((c) => c.label),
+              values: candidates.map((c, i) => [c.length, rawScores[i], normalized[i], gnmt[i]]),
+            },
+          ],
+          [
+            [T('长度归一化 α'), p.alpha],
+            [T('不归一化的赢家'), candidates[plain].label],
+            [T('按 |Y|^α 的赢家'), candidates[best(normalized)].label],
+            [T('按 GNMT lp 的赢家'), candidates[best(gnmt)].label],
+            [T('赢家改变的 α'), switchAt === undefined ? '—' : switchAt],
+          ],
+          T('长度包含结束符 EOS；第一个 token 的概率来自当前温度分布，后续条件概率固定。'),
+        ),
+        plot: {
+          x: { label: 'α', min: 0, max: 2 },
+          y: { label: 'log P / |Y|^α', min: Math.floor(lowest * 2) / 2, max: 0 },
+          curves: candidates.map((c, i) => ({ label: c.label, points: curves[i] })),
+          points: candidates.map((c, i) => ({
+            label: c.label,
+            x: p.alpha,
+            y: normalized[i],
+            series: i,
+          })),
+          guides: [{ axis: 'x', value: p.alpha, label: T('当前 α = {#0}', fmt(p.alpha)) }],
+          caption: T(
+            '纵轴是归一化后的分数，越高越好。α = 0 就是原始 log P；α 变大，长候选的分母增长更快，负分被压向 0，曲线依次抬头。',
+          ),
+        },
+      },
     ],
     checks: [
       check(T('筛选后概率和'), [sum(filtered.probabilities)], [1]),
+      check(T('惩罚后概率和'), [sum(penalizedProb)], [1]),
       check(T('采样 token 位于保留集合'), [filtered.kept.includes(sample_) ? 1 : 0], [1]),
     ],
     signature: filtered.probabilities,

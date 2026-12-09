@@ -18,6 +18,12 @@ const terms = {
     's_i,p_i,m,\\tau,M_i',
     T('s 是温度 τ 缩放并加 Mask 后的分数，p 是概率，m 是最大有效分数；Mᵢ 为 0 或 −∞。'),
   ],
+  axes: [
+    'x_{t,i},\\mu^{LN}_t,\\mu^{BN}_i,B,D',
+    T(
+      'xₜ,ᵢ 是第 t 个 token 的第 i 个特征；μ^LN_t 沿这个 token 的 D 个特征求平均，μ^BN_i 沿 batch 里 B 个 token 的第 i 个特征求平均。',
+    ),
+  ],
   shift: ['x,c,LN', T('x 是整行输入，c 是加到每个特征的同一个常数；LN 表示 LayerNorm。')],
 } satisfies Record<string, FormulaSymbol>;
 
@@ -28,5 +34,6 @@ export const normalizationSymbols = createNotation(terms, [
   ['features', 'normalized', 'epsilon', 'sum'],
   ['normalized', 'affine'],
   ['features', 'softmaxScores', 'exp', 'sum'],
+  ['axes', 'sum'],
   ['shift', 'softmax'],
 ]);

@@ -1,12 +1,34 @@
 import { describe, it, expect } from 'vitest';
 import { matmul, softmax } from '../attention';
-import { normalize, normalization } from './normalization';
+import {
+  normalize,
+  normalization,
+  batchNormColumns,
+  batchNormInference,
+  layerNormRows,
+  RUNNING_MEAN,
+  RUNNING_VAR,
+} from './normalization';
 import { ffn, FFN_W1, FFN_W2 } from './ffn';
 import { lora, BASE_WEIGHT } from './lora';
 import { quantize, quantizeAWQ, quantizeGPTQ, QUANT_ACTIVATION } from './quantization';
 import { filterTokens, sampleToken, searchTree } from './sampling';
 import { groupAdvantages, ppoTerm, preference } from './preference';
-import { memory, linearScan, linearReference, infiniSegments, phi } from './memory';
+import {
+  memory,
+  linearScan,
+  linearReference,
+  infiniSegments,
+  phi,
+  SPAN,
+  diameter,
+  globalEncoderGraph,
+  hops,
+  randomLinks,
+  reach,
+  receptiveField,
+  windowGraph,
+} from './memory';
 import { selectiveScan } from './ssm';
 import { error, randomValues, uniforms } from './shared';
 const near = (a: number[], b: number[], tol = 1e-10) =>
@@ -56,6 +78,38 @@ describe('归一化与概率的数学性质', () => {
       normalization([1, 2, 3, 4], { ...p, mask: 2 }).frames[4].tensors[2].values[0],
       [0, 0, 0, 0],
     );
+  });
+  it('LayerNorm 按行、BatchNorm 按列：只有 BN 训练输出随同 batch 的其他 token 改变', () => {
+    // Reference: standardize a plain list, then apply it to rows (LN) or to columns (BN).
+    const standardize = (v: number[], eps: number) => {
+      const m = v.reduce((a, b) => a + b, 0) / v.length,
+        s = v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length;
+      return v.map((x) => (x - m) / Math.sqrt(s + eps));
+    };
+    const transpose = (X: number[][]) => X[0].map((_, i) => X.map((row) => row[i]));
+    for (let seed = 1; seed <= 10; seed++) {
+      const X = Array.from({ length: 3 }, (_, t) => randomValues(seed * 7 + t, 4)),
+        other = X.map((row, t) => (t === 0 ? row : row.map((v) => v * 2 + 1)));
+      near(layerNormRows(X, 1e-5).flat(), X.map((row) => standardize(row, 1e-5)).flat());
+      near(
+        batchNormColumns(X, 1e-5).out.flat(),
+        transpose(transpose(X).map((c) => standardize(c, 1e-5))).flat(),
+      );
+      near(layerNormRows(other, 1e-5)[0], layerNormRows(X, 1e-5)[0]);
+      near(
+        batchNormInference(other, RUNNING_MEAN, RUNNING_VAR, 1e-5)[0],
+        batchNormInference(X, RUNNING_MEAN, RUNNING_VAR, 1e-5)[0],
+      );
+    }
+    const p = { eps: 1e-5, gain: 1, bias: 0, temperature: 1, mask: 0, shift: 0, neighbor: 10 },
+      step = normalization([22, 5, 6, 8], p).frames[5],
+      metric = (k: string) => step.metrics.find(([name]) => name === k)![1] as number;
+    expect(metric('token 1 的 d0 加 10：token 0 的 LN 变化')).toBeLessThan(1e-12);
+    expect(metric('token 1 的 d0 加 10：token 0 的 BN 推理变化')).toBeLessThan(1e-12);
+    expect(metric('token 1 的 d0 加 10：token 0 的 BN 训练变化')).toBeGreaterThan(0.1);
+    expect(metric('d0 列的 batch 均值')).toBeCloseTo((22 + 10 - 4) / 3, 12);
+    // The book's row stays the book's row inside the batch.
+    near(step.tensors[2].values[0], normalize([22, 5, 6, 8], 1e-5).ln);
   });
 });
 describe('FFN、残差和 Dropout', () => {
@@ -282,6 +336,68 @@ describe('稀疏、线性与分段记忆', () => {
         for (let c = 0; c < 2; c++) expected[d][c] += f[d] * (q[t][c] - prediction[c]);
     }
     near(a.S.flat(), expected.flat());
+  });
+  // Reference: boolean powers of the one-layer read matrix, independent of the BFS in memory.ts.
+  const powerReach = (graph: number[][], from: number, layers: number) => {
+    let row = graph.map((_, j) => j === from);
+    for (let l = 0; l < layers; l++) {
+      const prev = row;
+      row = graph.map((_, j) => prev[j] || graph.some((keys, t) => prev[t] && keys.includes(j)));
+    }
+    return row.filter(Boolean).length;
+  };
+  it('多层因果窗口的可见数与矩阵幂一致，并等于 min(N, 1 + L(w−1))', () => {
+    for (let w = 1; w <= 4; w++) {
+      const g = windowGraph(SPAN, w);
+      for (let L = 0; L < SPAN; L++) {
+        expect(reach(g, SPAN - 1, L)).toBe(powerReach(g, SPAN - 1, L));
+        expect(reach(g, SPAN - 1, L)).toBe(Math.min(SPAN, receptiveField(w, L)));
+      }
+    }
+    // 原书 24.3：长度 8、因果窗口 3，一层的连接数是 21，不是 8 × 3 = 24。
+    expect(windowGraph(8, 3).flat().length).toBe(21);
+    expect(receptiveField(4096, 32)).toBe(131041);
+  });
+  it('随机连接只连更早、窗口外、互不重复的位置；同一种子可重放，r = 1 是 r = 2 的子集', () => {
+    for (let seed = 1; seed <= 30; seed++)
+      for (let w = 1; w <= 4; w++) {
+        const one = randomLinks(SPAN, w, 1, seed),
+          two = randomLinks(SPAN, w, 2, seed);
+        expect(randomLinks(SPAN, w, 2, seed)).toEqual(two);
+        two.forEach((keys, t) => {
+          expect(new Set(keys).size).toBe(keys.length);
+          expect(keys.length).toBe(Math.min(2, Math.max(0, t - w + 1)));
+          keys.forEach((j) => expect(j).toBeLessThanOrEqual(t - w));
+          one[t].forEach((j) => expect(keys).toContain(j));
+        });
+        const plain = windowGraph(SPAN, w),
+          mixed = windowGraph(SPAN, w, two);
+        for (let L = 0; L < SPAN; L++) {
+          expect(reach(mixed, SPAN - 1, L)).toBe(powerReach(mixed, SPAN - 1, L));
+          expect(reach(mixed, SPAN - 1, L)).toBeGreaterThanOrEqual(reach(plain, SPAN - 1, L));
+        }
+      }
+  });
+  it('全局 token：双向时任意两点最多 2 跳；因果时它当不了中转站，最多省一层', () => {
+    for (let w = 2; w <= 4; w++) {
+      expect(diameter(globalEncoderGraph(SPAN, w))).toBe(2);
+      const plain = Math.max(...hops(windowGraph(SPAN, w), SPAN - 1)),
+        sink = Math.max(
+          ...hops(
+            windowGraph(
+              SPAN,
+              w,
+              Array.from({ length: SPAN }, () => [0]),
+            ),
+            SPAN - 1,
+          ),
+        );
+      expect(plain).toBe(Math.ceil((SPAN - 1) / (w - 1)));
+      expect(sink).toBeGreaterThanOrEqual(plain - 1);
+    }
+    expect(Math.max(...hops(windowGraph(SPAN, 1), SPAN - 1))).toBe(Infinity);
+    const step = memory([1, 0, 0, 1, 1, 1, -1, 0.5], { window: 2, gate: 0, delta: 0, layers: 3, random: 0 });
+    expect(step.frames[6].metrics.find(([k]) => k === '看全 12 个位置：因果窗口')?.[1]).toBe('11 层');
   });
 });
 describe('选择性 SSM', () => {
