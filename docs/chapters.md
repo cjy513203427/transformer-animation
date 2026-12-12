@@ -58,6 +58,14 @@ N = V·d + P·d + L·(Attention + FFN) + 归一化 + [不共享时] V·d
 
 预设与独立核对：GPT-2 Small 124,439,808（逐项与原书 15.7 节一致），原书第 18 章模型 44,503,040 / 不绑定 70,103,040（18.11 节），Llama 2 7B 6,738,415,616 与 70B 68,976,648,192（与逐张量形状清单相同）。Llama 2 的层宽与头数按 NousResearch 镜像的 config.json 核对，Meta 原仓库需要授权。`#budget=` v1 校验版本、类型、整数范围、长度，以及 `H | d_model`、`H_kv | H`；输入框中的无效组合会提示原因并保留最近一次有效结果。
 
+## 多卡训练与梯度同步（`/gradient-sync`，第 2、19、30 章）
+
+计算在 `src/math/collective.ts`，分享状态与预设在 `src/state/collective.ts`，步骤与来源在 `src/content/collective.ts`，页面在 `src/features/collective/`（`ClusterDiagram.tsx` 等轴测集群图、`Timeline.tsx` 一步训练时间线、`CollectiveWidgets.tsx` 各步表格与预测）。六步：各算各的梯度 → 汇到一张卡 → 环形相加（Reduce-Scatter）→ 环形分发（All-Gather）→ 拓扑 → 计算与通信重叠；第 2–4 步可逐轮（阶段）前进、后退和回放传输动画。
+
+章节对应：第 2.4.2 节说明为什么要多卡（训练规模），第 19 章的训练循环是单卡写法，第 30.5.3 节把数据并行的通信概括为“AllReduce 梯度，复杂度 O(参数量)”，优化方案中的“计算-通信重叠”和“减少跨机器通信”对应最后两步。英文版 30.5.3 只讨论 MoE 的 All-to-All，英德页面第 2、3 步的原书标签据此注明这部分出自中文版（Chinese original）。中文版 2.4.2 的 10²¹ 次浮点运算偏小，页面按 6ND 改为约 8.4 × 10²³。公式、时间账本假设与核对见 [数学说明](math.md#多卡训练与梯度同步原书第-21930-章)。
+
+`#sync=` v1 只保留白名单字段，并校验版本、步骤、卡数 {2, 4, 8}、拓扑、s ∈ {1, 2, 4, 8}、0.25 网格上 [0.25, 4] 的 f、8 个 token 编号（0–7）、logits 预设、种子 1–9999、当前步骤与卡数下的轮次上限和播放速度；链接不超过 2000 个字符，坏链接恢复默认示例。待验证的预测不进入链接。
+
 ## Scaling Law（`/scaling-law`，附录 A）
 
 计算在 `src/math/p1/scaling.ts`（单测 `scaling.test.ts`），讲解与步骤在 `src/content/p1/scaling.ts`，沿用 P1 框架与 `#lab=` v1 分享状态。核对日期：2026-12-06。

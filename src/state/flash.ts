@@ -1,4 +1,9 @@
-import type { FlashConfig, FlashInput } from '../math/flash';
+import {
+  memoryStageCount,
+  type FlashConfig,
+  type FlashInput,
+  type MemoryLane,
+} from '../math/flash';
 import { T } from '../i18n';
 
 /** Materialized attention → tiles → online statistics → rescaling → comparison → ledger. */
@@ -8,7 +13,8 @@ export interface FlashState {
   step: number;
   seed: number;
   config: FlashConfig;
-  input: FlashInput;
+  /** `lane` and `stage`: which schedule the step-6 chip diagram follows, and how far it has run. */
+  input: FlashInput & { lane: MemoryLane; stage: number };
   view: { explanations: boolean; speed: number };
 }
 
@@ -18,7 +24,7 @@ export function initialFlashState(): FlashState {
     step: 0,
     seed: 42,
     config: { blockSize: 2, causal: true },
-    input: { preset: 'rising', query: 3, keyDelta: 0, block: 0 },
+    input: { preset: 'rising', query: 3, keyDelta: 0, block: 0, lane: 'naive', stage: 0 },
     view: { explanations: true, speed: 1 },
   };
 }
@@ -59,6 +65,14 @@ export function validateFlashState(value: unknown): FlashState | null {
     !int(input.block, 0, Math.ceil(4 / config.blockSize) - 1)
   )
     return null;
+  // Links made before step 6 had a chip diagram carry neither field: start it from the beginning.
+  const lane = input.lane === undefined ? 'naive' : input.lane;
+  const stage = input.stage === undefined ? 0 : input.stage;
+  if (
+    (lane !== 'naive' && lane !== 'tiled') ||
+    !int(stage, 0, memoryStageCount(lane, config.blockSize as number) - 1)
+  )
+    return null;
   if (typeof view.explanations !== 'boolean' || ![0.5, 1, 2].includes(view.speed as number))
     return null;
   // Whitelist every nested field: transient predictions and private notes cannot enter a link.
@@ -72,6 +86,8 @@ export function validateFlashState(value: unknown): FlashState | null {
       query: input.query,
       keyDelta: input.keyDelta,
       block: input.block,
+      lane,
+      stage,
     },
     view: { explanations: view.explanations, speed: view.speed as number },
   };
@@ -97,4 +113,43 @@ export function restoreFlashState(hash: string): { state: FlashState; warning: s
 
 export function moveFlashStep(state: FlashState, delta: number): FlashState {
   return { ...state, step: Math.max(0, Math.min(FLASH_STEP_COUNT - 1, state.step + delta)) };
+}
+
+/** Keeps the step-6 stage inside the chosen schedule, e.g. after the block size changes. */
+export function fitFlashStage(state: FlashState): FlashState {
+  const last = memoryStageCount(state.input.lane, state.config.blockSize) - 1;
+  const stage = Math.max(0, Math.min(last, state.input.stage));
+  return stage === state.input.stage ? state : { ...state, input: { ...state.input, stage } };
+}
+
+/** Auto-play has nothing left once the tiled schedule of the last step has run to the end. */
+export function flashAutoplayDone(state: FlashState) {
+  return (
+    state.step === FLASH_STEP_COUNT - 1 &&
+    state.input.lane === 'tiled' &&
+    state.input.stage === memoryStageCount('tiled', state.config.blockSize) - 1
+  );
+}
+
+/**
+ * One tick of auto-play. Steps 1–5 move on (step 4 opens on its second tile); step 6 runs the
+ * naive schedule stage by stage, then the tiled one. Returns null when there is nothing left.
+ */
+export function autoplayFlash(state: FlashState): FlashState | null {
+  if (flashAutoplayDone(state)) return null;
+  const { input, config } = state;
+  if (state.step < FLASH_STEP_COUNT - 1) {
+    const next = moveFlashStep(state, 1);
+    if (next.step === FLASH_STEP_COUNT - 1)
+      return { ...next, input: { ...next.input, lane: 'naive', stage: 0 } };
+    if (next.step === 3)
+      return {
+        ...next,
+        input: { ...next.input, block: Math.min(1, Math.ceil(4 / config.blockSize) - 1) },
+      };
+    return next;
+  }
+  if (input.stage < memoryStageCount(input.lane, config.blockSize) - 1)
+    return { ...state, input: { ...input, stage: input.stage + 1 } };
+  return { ...state, input: { ...input, lane: 'tiled', stage: 0 } };
 }

@@ -26,6 +26,7 @@ const orderedTitles = [
   '前向、损失与参数更新',
   '优化器：SGD、Adam 与 AdamW',
   '参数量与计算量',
+  '多卡训练与梯度同步',
   'Scaling Law 与算力分配',
   'RLHF 与策略更新',
   'LoRA / QLoRA',
@@ -33,7 +34,7 @@ const orderedTitles = [
   'RLHF / 偏好学习 / GRPO',
 ];
 
-test('学习目录分四阶段，28个实验顺序明确，当前项与键盘关闭可用', async ({ page }, info) => {
+test('学习目录分四阶段，29个实验顺序明确，当前项与键盘关闭可用', async ({ page }, info) => {
   await page.goto('/moe');
   const toggle = page.getByRole('button', { name: '学习目录', exact: true });
   await expect(toggle).toHaveAttribute(
@@ -52,8 +53,8 @@ test('学习目录分四阶段，28个实验顺序明确，当前项与键盘关
     await expect(directory.getByRole('heading', { name: new RegExp(group) })).toBeVisible();
   }
   const links = directory.locator('ol a');
-  await expect(links).toHaveCount(28);
-  await expect(directory.getByRole('link')).toHaveCount(29);
+  await expect(links).toHaveCount(29);
+  await expect(directory.getByRole('link')).toHaveCount(30);
   await expect(directory.locator('.course-note-guide,.course-architecture-guide')).toHaveCount(0);
   await expect(directory.getByRole('link', { name: '00 导读', exact: true })).toHaveAttribute(
     'href',
@@ -225,7 +226,7 @@ test('失效的阅读偏好回退到安全范围，各页面共用机制实验�
   const toggle = page.getByRole('button', { name: '学习目录', exact: true });
   if (info.project.name === 'mobile') await toggle.tap();
   const directory = page.getByRole('navigation', { name: '实验目录', exact: true });
-  await expect(directory.locator('ol a')).toHaveCount(28);
+  await expect(directory.locator('ol a')).toHaveCount(29);
   if (info.project.name === 'desktop')
     await expect(page.getByRole('separator', { name: '调整目录宽度' })).toHaveAttribute(
       'aria-valuenow',
@@ -265,7 +266,7 @@ test('根路径是导读：接词演示用 Softmax 实际计算，学习路径�
   await demo.getByRole('button', { name: '重新开始', exact: true }).click();
   await expect(demo.locator('.intro-candidates button')).toHaveCount(4);
 
-  await expect(page.locator('.intro-path a')).toHaveCount(28);
+  await expect(page.locator('.intro-path a')).toHaveCount(29);
   await expect(page.getByRole('link', { name: /^从 跟图理解 Attention 开始/ })).toHaveAttribute(
     'href',
     '/attention',

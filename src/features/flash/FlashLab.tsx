@@ -13,23 +13,33 @@ import {
   flashVerifiedDate,
   flashWhy,
 } from '../../content/flash';
+import { memoryStageCount } from '../../math/flash';
 import {
+  autoplayFlash,
+  fitFlashStage,
+  flashAutoplayDone,
   initialFlashState,
   FLASH_STEP_COUNT,
-  moveFlashStep,
   restoreFlashState,
   serializeFlashState,
   type FlashState,
 } from '../../state/flash';
 import { FlashDiagram } from './FlashDiagram';
+import { MemoryChip, type ChipPulse } from './MemoryChip';
 import { FlashInputs, FlashWidget } from './FlashWidgets';
 import { localePath, T } from '../../i18n';
 import { Tx } from '../../i18n/jsx';
 import '../../styles/lesson.css';
 import '../../styles/attention-diagram.css';
 import '../../styles/experiment.css';
+import '../../styles/circuit.css';
 import '../../styles/flash.css';
 import '../../styles/editorial.css';
+
+/** Auto-play: one step, or one stage of the step-6 chip diagram, per delay (ms at 1×). */
+const STEP_DELAY = 8000;
+const STAGE_DELAY = 2600;
+const LAST_STEP = FLASH_STEP_COUNT - 1;
 
 export default function FlashLab() {
   const [restored] = useState(() => restoreFlashState(window.location.hash));
@@ -37,6 +47,7 @@ export default function FlashLab() {
   const [notice, setNotice] = useState(restored.warning ?? '');
   const [playing, setPlaying] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [pulse, setPulse] = useState<ChipPulse | null>(null);
   const [manualLink, setManualLink] = useState('');
   const [recallOpen, setRecallOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(
@@ -48,48 +59,65 @@ export default function FlashLab() {
 
   function edit(next: FlashState, preservePrediction = false) {
     setPlaying(false);
+    setPulse(null);
     if (!preservePrediction) setRevision((value) => value + 1);
-    setState(next);
+    // A new block size can shorten the step-6 schedule; keep its stage inside it.
+    setState(fitFlashStage(next));
   }
   function jump(target: number) {
     setPlaying(false);
-    setState((s) => ({
-      ...s,
-      step: Math.max(0, Math.min(FLASH_STEP_COUNT - 1, target)),
-      input: {
-        ...s.input,
-        block: target === 3 ? Math.min(1, Math.ceil(4 / s.config.blockSize) - 1) : s.input.block,
-      },
-    }));
+    setPulse(null);
+    setState((s) => {
+      const step = Math.max(0, Math.min(LAST_STEP, target));
+      return {
+        ...s,
+        step,
+        input: {
+          ...s.input,
+          block: step === 3 ? Math.min(1, Math.ceil(4 / s.config.blockSize) - 1) : s.input.block,
+          // Arriving at the chip diagram starts its schedule from the beginning.
+          stage: step === LAST_STEP && s.step !== LAST_STEP ? 0 : s.input.stage,
+        },
+      };
+    });
+  }
+  /** One stage forward or back in the chip diagram; only a single step forward is animated. */
+  function moveStage(delta: number) {
+    setPlaying(false);
+    const last = memoryStageCount(state.input.lane, state.config.blockSize) - 1;
+    const stage = Math.max(0, Math.min(last, state.input.stage + delta));
+    if (stage === state.input.stage) return;
+    setPulse(delta === 1 ? { id: Date.now(), lane: state.input.lane, stage } : null);
+    setState((s) => ({ ...s, input: { ...s.input, stage } }));
   }
   function togglePlay() {
-    if (!playing && state.step === FLASH_STEP_COUNT - 1) setState((s) => ({ ...s, step: 0 }));
+    if (!playing && flashAutoplayDone(state)) {
+      setPulse(null);
+      setState((s) => ({ ...s, step: 0 }));
+    }
     setPlaying((p) => !p);
   }
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setInterval(
-      () =>
-        setState((s) => {
-          const next = moveFlashStep(s, 1);
-          return {
-            ...next,
-            input: {
-              ...next.input,
-              block:
-                next.step === 3
-                  ? Math.min(1, Math.ceil(4 / next.config.blockSize) - 1)
-                  : next.input.block,
-            },
-          };
-        }),
-      8000 / state.view.speed,
-    );
-    return () => window.clearInterval(timer);
-  }, [playing, state.view.speed]);
+    const delay = (state.step === LAST_STEP ? STAGE_DELAY : STEP_DELAY) / state.view.speed;
+    const timer = window.setTimeout(() => {
+      // Anything that changes other fields also stops play, so this state is still current.
+      const next = autoplayFlash(state);
+      if (!next) return setPlaying(false);
+      setPulse(
+        next.step === LAST_STEP && next.input.stage > 0
+          ? { id: Date.now(), lane: next.input.lane, stage: next.input.stage }
+          : null,
+      );
+      setState(next);
+    }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, state.step, state.input.lane, state.input.stage, state.view.speed]);
   useEffect(() => {
-    if (state.step === FLASH_STEP_COUNT - 1) setPlaying(false);
-  }, [state.step]);
+    if (flashAutoplayDone(state)) setPlaying(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, state.input.lane, state.input.stage, state.config.blockSize]);
   useEffect(() => {
     const pause = () => {
       if (document.hidden) setPlaying(false);
@@ -97,6 +125,7 @@ export default function FlashLab() {
     const restore = () => {
       const next = restoreFlashState(window.location.hash);
       setPlaying(false);
+      setPulse(null);
       setState(next.state);
       setRevision((value) => value + 1);
       setRecallOpen(false);
@@ -107,6 +136,7 @@ export default function FlashLab() {
     const onMotion = () => {
       setReducedMotion(media.matches);
       setPlaying(false);
+      setPulse(null);
     };
     document.addEventListener('visibilitychange', pause);
     window.addEventListener('hashchange', restore);
@@ -199,7 +229,18 @@ export default function FlashLab() {
         <FlashInputs state={state} onChange={edit} result={result} />
         <div className="lesson-columns flash-columns">
           <div className="diagram-panel">
-            <FlashDiagram state={state} result={result} onChange={edit} />
+            {state.step === LAST_STEP ? (
+              <MemoryChip
+                state={state}
+                result={result}
+                onChange={edit}
+                pulse={pulse}
+                reducedMotion={reducedMotion}
+                onStage={moveStage}
+              />
+            ) : (
+              <FlashDiagram state={state} result={result} onChange={edit} />
+            )}
           </div>
           <div className="lesson-reading">
             <div className="lesson-reading-top">
@@ -258,10 +299,10 @@ export default function FlashLab() {
             </button>
             <button
               className="button primary"
-              disabled={state.step === FLASH_STEP_COUNT - 1}
+              disabled={state.step === LAST_STEP}
               onClick={() => jump(state.step + 1)}
             >
-              {state.step === FLASH_STEP_COUNT - 1
+              {state.step === LAST_STEP
                 ? T('已到最后一步')
                 : T('下一步：{#0} →', flashSteps[state.step + 1].name)}
             </button>

@@ -1,4 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
+import { initialMoEState, MOE_STEP_COUNT, serializeMoEState } from '../src/state/moe';
+import { FLASH_STEP_COUNT, initialFlashState, serializeFlashState } from '../src/state/flash';
+import { initialSyncState, serializeSyncState } from '../src/state/collective';
 
 const ROUTES = [
   '/attention',
@@ -17,6 +20,7 @@ const ROUTES = [
   '/preference',
   '/optimizer',
   '/context-extension',
+  '/gradient-sync',
   '/scaling-law',
   '/test-time-compute',
 ];
@@ -321,6 +325,82 @@ for (const locale of ['en', 'de'] as const)
         expect(clicks, `${route} steps walked`).toBeGreaterThanOrEqual(5);
         expect(problems).toEqual([]);
       });
+  });
+
+/** The forward button of a circuit diagram's phases or rounds; walkSteps never presses it. */
+const PHASE_FORWARD = /^(Next phase|Next round|Nächste Phase|Nächste Runde) ▶$/;
+
+/** Checks a circuit diagram in each phase from the current one to the last; returns the clicks. */
+async function walkPhases(page: Page, label: string) {
+  const forward = page.getByRole('button', { name: PHASE_FORWARD });
+  let clicks = 0;
+  for (; clicks < 20; clicks++) {
+    const at = `${label} after ${clicks} phase clicks`;
+    expect(await chineseLeftovers(page), at).toEqual([]);
+    expect(await overflow(page), `${at}: horizontal overflow`).toBeLessThanOrEqual(1);
+    expect(await spilledText(page), `${at}: text outside its box`).toEqual([]);
+    expect(await overlappingText(page), `${at}: overlapping text`).toEqual([]);
+    if (!(await forward.isEnabled())) break;
+    await forward.click();
+  }
+  return clicks;
+}
+
+/** Diagram states whose labels differ: dropped branches, the shared expert, one device, lanes. */
+function circuitCases() {
+  const moe = initialMoEState();
+  moe.step = MOE_STEP_COUNT - 1;
+  const flash = initialFlashState();
+  flash.step = FLASH_STEP_COUNT - 1;
+  const sync = initialSyncState();
+  return [
+    { label: 'moe split', route: '/moe', hash: serializeMoEState(moe) },
+    {
+      label: 'moe dropped + shared',
+      route: '/moe',
+      hash: serializeMoEState({
+        ...moe,
+        config: { ...moe.config, sharedExpert: true, capacity: 2 },
+        input: { ...moe.input, preset: 'concentrated', token: 1 },
+      }),
+    },
+    {
+      label: 'moe single',
+      route: '/moe',
+      hash: serializeMoEState({
+        ...moe,
+        config: { ...moe.config, topK: 1, topology: 'single', sharedExpert: true },
+      }),
+    },
+    ...(['naive', 'tiled'] as const).map((lane) => ({
+      label: `flash ${lane}`,
+      route: '/flash-attention',
+      hash: serializeFlashState({ ...flash, input: { ...flash.input, lane } }),
+    })),
+    ...[1, 2, 3].map((step) => ({
+      label: `gradient-sync step ${step + 1}`,
+      route: '/gradient-sync',
+      hash: serializeSyncState({ ...sync, step }),
+    })),
+  ];
+}
+
+for (const locale of ['en', 'de'] as const)
+  test(`${locale} circuit diagrams are translated and fit in every phase`, async ({ page }) => {
+    const problems: string[] = [];
+    page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+    page.on('console', (message) => {
+      if (message.text().includes('[i18n] missing')) problems.push(message.text());
+    });
+    // Each phase's end state, with no packets in flight over the labels.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const { label, route, hash } of circuitCases()) {
+      await page.goto(`/${locale}${route}${hash}`);
+      // A hash-only change re-renders after the hashchange: wait for phase 0 of the new state.
+      await expect(page.locator('.circuit-counter').first()).toHaveText(/(^|\D)0 \/ \d/);
+      expect(await walkPhases(page, label), `${label} phases walked`).toBeGreaterThan(0);
+    }
+    expect(problems).toEqual([]);
   });
 
 for (const locale of ['en', 'de'] as const)

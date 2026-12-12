@@ -67,7 +67,7 @@ export function FlashInputs({ state, onChange }: FlashProps) {
             onChange({
               ...state,
               config: { ...state.config, blockSize },
-              input: { ...state.input, block: 0 },
+              input: { ...state.input, block: 0, stage: 0 },
             })
           }
           render={(size) => 'B = ' + size}
@@ -424,7 +424,7 @@ function Equality(props: FlashProps) {
             const next = {
               ...state,
               config: { ...state.config, blockSize: target },
-              input: { ...state.input, block: 0 },
+              input: { ...state.input, block: 0, stage: 0 },
             };
             const computed = computeFlash(next);
             const error = Math.max(

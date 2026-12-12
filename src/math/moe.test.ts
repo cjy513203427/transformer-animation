@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { computeMoE, directReference, makeMoEWeights, selectExperts, type MoEOptions } from './moe';
+import {
+  combineReturns,
+  computeMoE,
+  directReference,
+  D_MODEL,
+  ELEMENT_BYTES,
+  expertDeviceOf,
+  homeDeviceOf,
+  makeMoEWeights,
+  parallelSchedule,
+  PARALLEL_STAGES,
+  selectExperts,
+  type MoEOptions,
+  type ParallelMessage,
+} from './moe';
 
 const TOL = 1e-12;
 const base: MoEOptions = {
@@ -179,5 +193,89 @@ describe('参数、矩阵 MAC 与通信账本', () => {
     });
     expect(capped.counts.droppedCount).toBe(4);
     expect(capped.load).toEqual([2, 2, 0, 0]);
+  });
+});
+
+describe('第 6 步专家并行图的阶段调度', () => {
+  const everyOption = (): MoEOptions[] =>
+    ([1, 2] as const).flatMap((topK) =>
+      (['single', 'split'] as const).flatMap((topology) =>
+        [false, true].flatMap((sharedExpert) =>
+          ([0, 1, 2, 3] as const).flatMap((capacity) =>
+            (['balanced', 'concentrated'] as const).map((preset) => ({
+              seed: 42,
+              config: { topK, topology, sharedExpert, capacity },
+              input: { preset, token: 1, delta: 0.5, expertScale: 1.5 },
+            })),
+          ),
+        ),
+      ),
+    );
+  const key = (m: { token: number; expert: number }) => `${m.token}:${m.expert}`;
+
+  it('链路字节等于通信账本；执行的分支各发送、返回一次，丢弃的分支不移动', () => {
+    for (const options of everyOption()) {
+      const result = computeMoE(options);
+      const { topology } = options.config;
+      const { stages } = parallelSchedule(result);
+      expect(stages.map((s) => s.name)).toEqual([...PARALLEL_STAGES]);
+      const last = stages[stages.length - 1];
+      expect(last.dispatchBytes).toBe(result.traffic.dispatchBytes);
+      expect(last.returnBytes).toBe(result.traffic.returnBytes);
+      expect(last.dispatchBytes + last.returnBytes).toBe(result.traffic.totalBytes);
+      stages.slice(1).forEach((s, i) => {
+        expect(s.dispatchBytes).toBeGreaterThanOrEqual(stages[i].dispatchBytes);
+        expect(s.returnBytes).toBeGreaterThanOrEqual(stages[i].returnBytes);
+      });
+      // Only dispatch and return move data; routing, expert compute and combine stay on device.
+      expect(stages.filter((s) => s.messages.length).map((s) => s.name)).toEqual(
+        result.packets.length ? ['dispatch', 'return'] : [],
+      );
+      const dispatch = stages[1].messages;
+      const back = stages[3].messages;
+      expect(dispatch.map(key)).toEqual(result.packets.map(key));
+      expect(new Set(back.map(key))).toEqual(new Set(dispatch.map(key)));
+      for (const dropped of result.droppedPackets) {
+        expect(dispatch.map(key)).not.toContain(key(dropped));
+        expect(back.map(key)).not.toContain(key(dropped));
+      }
+      // Each message goes straight from one device to the other: no third party relays it.
+      for (const m of dispatch) {
+        expect(m.from).toBe(homeDeviceOf(m.token, topology));
+        expect(m.to).toBe(expertDeviceOf(m.expert, topology));
+        expect(m.payload).toEqual(result.x[m.token]);
+      }
+      for (const m of back) {
+        expect(m.from).toBe(expertDeviceOf(m.expert, topology));
+        expect(m.to).toBe(homeDeviceOf(m.token, topology));
+        expect(m.payload).toEqual(result.expertOutputs[m.token][m.expert]);
+      }
+      for (const m of [...dispatch, ...back]) {
+        expect(m.remote).toBe(m.from !== m.to);
+        expect(m.bytes).toBe(m.remote ? D_MODEL * ELEMENT_BYTES : 0);
+      }
+      if (topology === 'single') expect(last.dispatchBytes + last.returnBytes).toBe(0);
+    }
+  });
+
+  it('原设备按 token 编号合并：与逐 token 直接计算一致，打乱到达顺序也不变', () => {
+    for (const options of everyOption()) {
+      const result = computeMoE(options);
+      const schedule = parallelSchedule(result);
+      expect(maxDiff(schedule.output, directReference(options))).toBeLessThan(TOL);
+      const back = schedule.stages[3].messages;
+      const rotated = [...back.slice(3), ...back.slice(0, 3)].reverse();
+      expect(
+        maxDiff(combineReturns(rotated, result.gates, result.sharedOutputs), schedule.output),
+      ).toBeLessThan(TOL);
+    }
+    // Messages arrive grouped by expert; placing them by arrival position instead of the token id
+    // they carry puts expert outputs into the wrong rows.
+    const result = computeMoE(base);
+    const back = parallelSchedule(result).stages[3].messages;
+    const byArrival = back.map((m, i): ParallelMessage => ({ ...m, token: Math.floor(i / 2) }));
+    expect(maxDiff(combineReturns(byArrival, result.gates, null), result.output)).toBeGreaterThan(
+      0.01,
+    );
   });
 });

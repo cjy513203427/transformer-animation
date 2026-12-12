@@ -49,6 +49,7 @@ const P0_MODULES = {
   kv: () => import('./kv'),
   moe: () => import('./moe'),
   flash: () => import('./flash'),
+  collective: () => import('./collective'),
   topics: () => import('./topics'),
   book: () => import('./book'),
   notebook: () => import('./notebook'),
@@ -100,7 +101,8 @@ for (const locale of ['en', 'de'] as const)
     it('P0 content and state labels contain no Chinese', async () => {
       for (const [name, load] of Object.entries(P0_MODULES))
         expect(chinese(strings(await load(), name))).toEqual([]);
-      for (const name of ['experiment', 'linear', 'position', 'inference', 'kv', 'moe', 'flash']) {
+      const states = ['experiment', 'linear', 'position', 'inference', 'kv', 'moe', 'flash', 'collective'];
+      for (const name of states) {
         const module = await import(`../state/${name}.ts`);
         expect(chinese(strings(module, `state/${name}`))).toEqual([]);
       }

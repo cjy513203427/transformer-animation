@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  autoplayFlash,
+  fitFlashStage,
+  flashAutoplayDone,
   initialFlashState,
   moveFlashStep,
   restoreFlashState,
   serializeFlashState,
   validateFlashState,
+  type FlashState,
 } from './flash';
 
 describe('FlashAttention 可分享状态', () => {
@@ -13,7 +17,7 @@ describe('FlashAttention 可分享状态', () => {
     state.step = 5;
     state.seed = 9999;
     state.config = { blockSize: 1, causal: false };
-    state.input = { preset: 'mixed', query: 0, keyDelta: -1.75, block: 3 };
+    state.input = { preset: 'mixed', query: 0, keyDelta: -1.75, block: 3, lane: 'tiled', stage: 5 };
     state.view = { explanations: false, speed: 2 };
     expect(restoreFlashState(serializeFlashState(state))).toEqual({ state, warning: null });
     expect(restoreFlashState('')).toEqual({ state: initialFlashState(), warning: null });
@@ -57,6 +61,12 @@ describe('FlashAttention 可分享状态', () => {
       { ...state, input: { ...state.input, keyDelta: 0.1 } },
       { ...state, input: { ...state.input, block: 2 } },
       { ...state, input: { ...state.input, block: -1 } },
+      { ...state, input: { ...state.input, lane: 'flash' } },
+      { ...state, input: { ...state.input, lane: null } },
+      { ...state, input: { ...state.input, stage: -1 } },
+      { ...state, input: { ...state.input, stage: 4 } },
+      { ...state, input: { ...state.input, stage: 1.5 } },
+      { ...state, input: { ...state.input, stage: null } },
       { ...state, view: { ...state.view, explanations: 1 } },
       { ...state, view: { ...state.view, speed: 3 } },
     ];
@@ -82,6 +92,25 @@ describe('FlashAttention 可分享状态', () => {
     ).toBeNull();
   });
 
+  it('芯片图阶段随调度与块大小校验；旧链接没有这两项时从头开始', () => {
+    const state = initialFlashState();
+    const at = (lane: string, stage: number, blockSize: number) =>
+      validateFlashState({
+        ...state,
+        config: { ...state.config, blockSize },
+        input: { ...state.input, lane, stage },
+      });
+    expect(at('naive', 3, 1)).not.toBeNull();
+    expect(at('tiled', 5, 1)).not.toBeNull();
+    expect(at('tiled', 6, 1)).toBeNull();
+    expect(at('tiled', 2, 4)).not.toBeNull();
+    expect(at('tiled', 3, 4)).toBeNull();
+    const old: Record<string, unknown> = { ...state.input };
+    delete old.lane;
+    delete old.stage;
+    expect(validateFlashState({ ...state, step: 5, input: old })).toEqual({ ...state, step: 5 });
+  });
+
   it('分享字段白名单移除笔记和临时预测', () => {
     const base = initialFlashState();
     const clean = validateFlashState({
@@ -102,5 +131,58 @@ describe('FlashAttention 可分享状态', () => {
     const state = initialFlashState();
     state.input.keyDelta = 1;
     expect(initialFlashState().input.keyDelta).toBe(0);
+  });
+});
+
+describe('FlashAttention 自动播放与芯片图阶段', () => {
+  it('前五步逐步前进；进入第 6 步先走朴素调度，再走逐行分块，最后停止', () => {
+    let state: FlashState | null = { ...initialFlashState(), step: 2 };
+    const visited: string[] = [];
+    while (state) {
+      visited.push(
+        state.step === 5 ? `${state.input.lane}:${state.input.stage}` : `step:${state.step}`,
+      );
+      state = autoplayFlash(state);
+    }
+    expect(visited).toEqual([
+      'step:2',
+      'step:3',
+      'step:4',
+      'naive:0',
+      'naive:1',
+      'naive:2',
+      'naive:3',
+      'tiled:0',
+      'tiled:1',
+      'tiled:2',
+      'tiled:3',
+    ]);
+  });
+
+  it('自动播放进入第 4 步时打开第二块；结束状态可识别', () => {
+    const fourth = autoplayFlash({ ...initialFlashState(), step: 2 })!;
+    expect(fourth.step).toBe(3);
+    expect(fourth.input.block).toBe(1);
+    const lone = autoplayFlash({
+      ...initialFlashState(),
+      step: 2,
+      config: { blockSize: 4, causal: true },
+    })!;
+    expect(lone.input.block).toBe(0);
+    const done = initialFlashState();
+    done.step = 5;
+    done.input = { ...done.input, lane: 'tiled', stage: 3 };
+    expect(flashAutoplayDone(done)).toBe(true);
+    expect(autoplayFlash(done)).toBeNull();
+  });
+
+  it('改块大小后阶段收回到所选调度之内', () => {
+    const state = initialFlashState();
+    state.config.blockSize = 1;
+    state.input = { ...state.input, lane: 'tiled', stage: 5 };
+    expect(fitFlashStage({ ...state, config: { ...state.config, blockSize: 4 } }).input.stage).toBe(
+      2,
+    );
+    expect(fitFlashStage(state)).toBe(state);
   });
 });

@@ -25,6 +25,7 @@ export type TopicId =
   | 'prompt-search'
   | 'test-time'
   | 'budget'
+  | 'gradient-sync'
   | 'scaling'
   | 'optimizer'
   | 'context'
@@ -150,6 +151,7 @@ const TOPIC_DEFINITIONS: Omit<Topic, 'number'>[] = [
   { id:'training', group:'adaptation', href:'/training-step', title:T('前向、损失与参数更新'), subtitle:T('用同一例子算完一次训练') },
   { id:'optimizer', group:'adaptation', href:'/optimizer', title:T('优化器：SGD、Adam 与 AdamW'), subtitle:T('动量、按坐标归一化与权重衰减') },
   { id:'budget', group:'adaptation', href:'/model-budget', title:T('参数量与计算量'), subtitle:T('从配置数出参数与 FLOPs') },
+  { id:'gradient-sync', group:'adaptation', href:'/gradient-sync', title:T('多卡训练与梯度同步'), subtitle:T('AllReduce、拓扑与通信重叠') },
   { id:'scaling', group:'adaptation', href:'/scaling-law', title:T('Scaling Law 与算力分配'), subtitle:T('等算力曲线与拟合的不确定性') },
   { id:'policy', group:'adaptation', href:'/policy-update', title:T('RLHF 与策略更新'), subtitle:T('奖励、价值、优势与 PPO') },
   { id:'lora', group:'adaptation', href:'/lora', title:'LoRA / QLoRA', subtitle:T('冻结底座与低秩更新') },

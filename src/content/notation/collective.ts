@@ -1,0 +1,92 @@
+import { T } from '../../i18n';
+import { commonSymbols, createNotation, type FormulaSymbol } from './shared';
+
+const terms = {
+  sum: commonSymbols.sum,
+  gpus: ['N', T('参与数据并行的卡数；全局批次按顺序平均切成 N 段。')],
+  index: ['i', T('卡的编号，从 0 到 N − 1。')],
+  logits: ['w', T('模型参数：8 个 logits；每张卡保存同一份。')],
+  probability: [
+    'p',
+    T('$p=\\operatorname{softmax}(w)$：模型给每个 token 的概率；这个模型不看上下文。'),
+  ],
+  shard: ['B_i,\\ B', T('$B_i$ 是第 i 张卡分到的 token，B 是整个全局批次。')],
+  counts: ['c_i,\\ m', T('$c_i$ 数出 $B_i$ 里每个 token 出现几次；m = 8/N 是每张卡的 token 数。')],
+  loss: ['\\mathcal L(w;B_i)', T('参数为 w 时，在 $B_i$ 上的平均交叉熵损失。')],
+  gradient: ['\\nabla_w', T('对参数 w 求梯度：每个 logit 的偏导数组成的向量。')],
+  local: ['g_i', T('第 i 张卡在自己数据上算出的本地梯度，与 w 同形状。')],
+  mean: ['\\bar g', T('N 份本地梯度的平均；同步后每张卡都用它更新。')],
+  total: ['G', T('N 份梯度逐元素相加的总和；G / N 就是平均梯度。')],
+  size: ['P', T('一份梯度的元素个数，等于参数个数；本例 P = 8。')],
+  root: [
+    '\\mathrm{GPU}_j',
+    T('编号为 j 的卡。集中式方案中 $\\mathrm{GPU}_0$ 是根卡：先收集，再发回。'),
+  ],
+  volume: [
+    'V_{\\mathrm{root}},\\ V_{\\mathrm{other}}',
+    T('一次 AllReduce 中根卡、其他每张卡接收的元素个数；发送量与接收量相同。'),
+  ],
+  ringVolume: ['V_{\\mathrm{ring}}', T('环形 AllReduce 中每张卡接收的元素个数；发送量也一样多。')],
+  position: [
+    '\\mathrm{pos}_k',
+    T(
+      '环上第 k 个位置的卡；它把块发给 $\\mathrm{pos}_{k+1}$，最后一个位置发回 $\\mathrm{pos}_0$。',
+    ),
+  ],
+  round: ['r', T('轮次，从 0 数起；界面上的“第 1 轮”就是 r = 0。')],
+  chunk: ['g_i^{[c]},\\ G^{[c]}', T('第 i 张卡梯度的第 c 块（长 P/N），以及这一块的总和。')],
+  mod: ['a\\bmod N', T('取余数：让块号、位置号在 0 到 N − 1 之间循环。')],
+  add: ['x\\leftarrow x+\\text{recv}', T('Reduce-Scatter：把收到的块加到自己的同号块上。')],
+  overwrite: [
+    'x\\leftarrow\\text{recv}',
+    T('All-Gather：收到的已是完整总和，直接覆盖自己的同号块。'),
+  ],
+  rate: ['\\eta', T('学习率，本例 η = 0.5。')],
+  update: ["w'", T('更新后的参数；同步之后每张卡的 w′ 完全相同。')],
+  edge: ['t_e', T('一轮中，环上的边 e 把一块传完所需的时间（单位 u）。')],
+  roundTime: ['t_{\\mathrm{round}}', T('一轮的时长：所有边同时发送，等最慢的边传完。')],
+  links: ['\\text{intra-node},\\ \\text{cross-node}', T('机内的边，与跨两台机器的边。')],
+  slowdown: ['s', T('跨机链路比机内链路慢的倍数。')],
+  sharing: ['k_e', T('与边 e 同一方向、同时跨机的传输数（含它自己）；它们平分跨机链路。')],
+  allReduce: ['T_{\\mathrm{AR}}', T('一次环形 AllReduce 的总时长：2(N − 1) 轮。')],
+  unit: ['u', T('教学时间单位：一张卡经机内链路发送一整份梯度所需的时间。')],
+  max: ['\\max', T('取最大值。')],
+  layers: ['L', T('计时模型的层数（L = 4）；每层的梯度各做一次 AllReduce。')],
+  forward: ['f', T('一层前向的时间（u）；一层反向按 2f 计。')],
+  comm: ['c', T('一层梯度做一次 AllReduce 的时间（u），即上一步的 $T_{\\mathrm{AR}}$。')],
+  stepTime: ['T_{\\mathrm{off}},\\ T_{\\mathrm{on}}', T('一步训练的总时长：不重叠 / 重叠。')],
+  utilization: ['U', T('利用率：计算时间占一步总时长的比例。')],
+} satisfies Record<string, FormulaSymbol>;
+
+/** One local glossary for each step of the gradient-sync lesson, in lesson order. */
+export const syncSymbols = createNotation(terms, [
+  [
+    'gpus',
+    'index',
+    'logits',
+    'probability',
+    'shard',
+    'counts',
+    'loss',
+    'gradient',
+    'local',
+    'mean',
+    'sum',
+  ],
+  ['total', 'local', 'sum', 'root', 'volume', 'gpus', 'size'],
+  ['position', 'round', 'chunk', 'mod', 'add', 'total', 'gpus', 'sum'],
+  [
+    'position',
+    'round',
+    'mod',
+    'overwrite',
+    'ringVolume',
+    'size',
+    'total',
+    'mean',
+    'rate',
+    'update',
+  ],
+  ['roundTime', 'edge', 'links', 'slowdown', 'sharing', 'allReduce', 'gpus', 'unit', 'max'],
+  ['stepTime', 'layers', 'forward', 'comm', 'utilization', 'max'],
+]);

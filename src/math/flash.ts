@@ -174,6 +174,110 @@ export function flashLedger(
   };
 }
 
+/** Step 6 follows one of two teaching schedules through a GPU package drawing. */
+export type MemoryLane = 'naive' | 'tiled';
+export type MemoryTensor = 'Q' | 'K' | 'V' | 'S' | 'P' | 'O';
+
+/** One logical transfer: `read` moves HBM → on-chip memory, `write` moves it back. */
+export interface MemoryMove {
+  tensor: MemoryTensor;
+  direction: 'read' | 'write';
+  /** Rows that move: Query rows for Q, S, P and O; Key rows for K and V. */
+  rows: number[];
+  /** Logical elements: rows × row width. */
+  elements: number;
+}
+
+/** The moves of one stage and the state after it. */
+export interface MemoryStage {
+  moves: MemoryMove[];
+  /** S/P elements written to or read from HBM so far. Q/K/V/O moves are not counted. */
+  intermediateTransfers: number;
+  /** Intermediate matrices held in HBM after this stage. */
+  stored: ('S' | 'P')[];
+  /** Rows of O written to HBM so far. */
+  outputRows: number[];
+  /** Tiled lane: the tile this stage processed; its m, l, a are the on-chip state afterwards. */
+  block: FlashBlock | null;
+}
+
+/** Stages including the start: naive = start + 3 passes; tiled = start + one per tile + write O. */
+export function memoryStageCount(lane: MemoryLane, blockSize: number, tokens = FLASH_TOKENS) {
+  checkBlockSize(blockSize);
+  return lane === 'naive' ? 4 : Math.ceil(tokens / blockSize) + 2;
+}
+
+/**
+ * The two teaching schedules behind the ledger, stage by stage. The naive lane materializes S and
+ * P for the whole matrix: S written, read back, P written, read back, 4T² elements in all. The
+ * tiled lane follows one Query row through its K/V tiles and keeps m, l, a on chip, so S and P
+ * never reach HBM. Q/K/V/O moves are listed for the drawing; only S/P are counted, as in the
+ * ledger. Not a GPU kernel schedule: real kernels load blocks of Query rows and reuse tiles.
+ */
+export function memorySchedule(
+  lane: MemoryLane,
+  rows: FlashBlock[][],
+  query: number,
+  dKey: number,
+  dValue: number,
+): MemoryStage[] {
+  const tokens = rows.length;
+  if (!Number.isInteger(query) || query < 0 || query >= tokens)
+    throw new Error('Query 行号超出范围。');
+  const all = Array.from({ length: tokens }, (_, i) => i);
+  const move = (
+    tensor: MemoryTensor,
+    direction: MemoryMove['direction'],
+    moved: number[],
+    width: number,
+  ): MemoryMove => ({ tensor, direction, rows: moved, elements: moved.length * width });
+  const stages: MemoryStage[] = [
+    { moves: [], intermediateTransfers: 0, stored: [], outputRows: [], block: null },
+  ];
+  const push = (moves: MemoryMove[], change: Partial<MemoryStage>) => {
+    const previous = stages[stages.length - 1];
+    const counted = moves
+      .filter((m) => m.tensor === 'S' || m.tensor === 'P')
+      .reduce((sum, m) => sum + m.elements, 0);
+    stages.push({
+      ...previous,
+      ...change,
+      moves,
+      intermediateTransfers: previous.intermediateTransfers + counted,
+    });
+  };
+  if (lane === 'naive') {
+    push(
+      [move('Q', 'read', all, dKey), move('K', 'read', all, dKey), move('S', 'write', all, tokens)],
+      {
+        stored: ['S'],
+      },
+    );
+    push([move('S', 'read', all, tokens), move('P', 'write', all, tokens)], { stored: ['S', 'P'] });
+    push(
+      [
+        move('P', 'read', all, tokens),
+        move('V', 'read', all, dValue),
+        move('O', 'write', all, dValue),
+      ],
+      { outputRows: all },
+    );
+    return stages;
+  }
+  rows[query].forEach((block, i) =>
+    push(
+      [
+        ...(i === 0 ? [move('Q', 'read', [query], dKey)] : []),
+        move('K', 'read', block.keys, dKey),
+        move('V', 'read', block.keys, dValue),
+      ],
+      { block },
+    ),
+  );
+  push([move('O', 'write', [query], dValue)], { outputRows: [query] });
+  return stages;
+}
+
 /** The score row of the book's §21.4.4 hand calculation (and §6.3.4 Softmax example). */
 export const BOOK_SCORE_ROW = [3.01, 0.09, 2.48, 1.95];
 

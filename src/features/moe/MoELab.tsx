@@ -4,7 +4,7 @@ import { RelatedNotes } from '../../components/RelatedNotes';
 import { Formula } from '../../components/Formula';
 import { Rich } from '../../components/Tex';
 import { StepSources, WhyIntro } from '../../components/WhyIntro';
-import { computeMoE } from '../../math/moe';
+import { computeMoE, PARALLEL_STAGES } from '../../math/moe';
 import {
   moeBookNotes,
   moeMyths,
@@ -14,13 +14,15 @@ import {
   moeWhy,
 } from '../../content/moe';
 import {
+  autoplayMoE,
   initialMoEState,
+  moeAutoplayDone,
   MOE_STEP_COUNT,
-  moveMoEStep,
   restoreMoEState,
   serializeMoEState,
   type MoEState,
 } from '../../state/moe';
+import { ExpertParallel, type ParallelPulse } from './ExpertParallel';
 import { MoEDiagram } from './MoEDiagram';
 import { MoEInputs, MoEWidget } from './MoEWidgets';
 import { localePath, T } from '../../i18n';
@@ -28,8 +30,14 @@ import { Tx } from '../../i18n/jsx';
 import '../../styles/lesson.css';
 import '../../styles/attention-diagram.css';
 import '../../styles/experiment.css';
+import '../../styles/circuit.css';
 import '../../styles/moe.css';
 import '../../styles/editorial.css';
+
+/** Auto-play: one step, or one stage of the step-6 expert-parallel diagram, per delay (ms at 1×). */
+const STEP_DELAY = 8000;
+const STAGE_DELAY = 2600;
+const LAST_STEP = MOE_STEP_COUNT - 1;
 
 export default function MoELab() {
   const [restored] = useState(() => restoreMoEState(window.location.hash));
@@ -37,6 +45,7 @@ export default function MoELab() {
   const [notice, setNotice] = useState(restored.warning ?? '');
   const [playing, setPlaying] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [pulse, setPulse] = useState<ParallelPulse | null>(null);
   const [manualLink, setManualLink] = useState('');
   const [recallOpen, setRecallOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(
@@ -49,29 +58,57 @@ export default function MoELab() {
   /** Any edit by the learner pauses playback; every number is recomputed from the new state. */
   function edit(next: MoEState, preservePrediction = false) {
     setPlaying(false);
+    setPulse(null);
     if (!preservePrediction) setRevision((value) => value + 1);
     setState(next);
   }
   function jump(target: number) {
     setPlaying(false);
-    setState((s) => ({ ...s, step: Math.max(0, Math.min(MOE_STEP_COUNT - 1, target)) }));
+    setPulse(null);
+    setState((s) => {
+      const step = Math.max(0, Math.min(LAST_STEP, target));
+      // Arriving at the expert-parallel diagram starts it from the routes.
+      const stage = step === LAST_STEP && s.step !== LAST_STEP ? 0 : s.input.stage;
+      return { ...s, step, input: { ...s.input, stage } };
+    });
+  }
+  /** One stage forward or back in the step-6 diagram; only a single step forward is animated. */
+  function moveStage(delta: number) {
+    setPlaying(false);
+    const stage = Math.max(0, Math.min(PARALLEL_STAGES.length - 1, state.input.stage + delta));
+    if (stage === state.input.stage) return;
+    setPulse(delta === 1 ? { id: Date.now(), stage } : null);
+    setState((s) => ({ ...s, input: { ...s.input, stage } }));
   }
   function togglePlay() {
-    if (!playing && state.step === MOE_STEP_COUNT - 1) setState((s) => ({ ...s, step: 0 }));
+    if (!playing && moeAutoplayDone(state)) {
+      setPulse(null);
+      setState((s) => ({ ...s, step: 0 }));
+    }
     setPlaying((p) => !p);
   }
 
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setInterval(
-      () => setState((s) => moveMoEStep(s, 1)),
-      8000 / state.view.speed,
-    );
-    return () => window.clearInterval(timer);
-  }, [playing, state.view.speed]);
+    const delay = (state.step === LAST_STEP ? STAGE_DELAY : STEP_DELAY) / state.view.speed;
+    const timer = window.setTimeout(() => {
+      // Anything that changes other fields also stops play, so this state is still current.
+      const next = autoplayMoE(state);
+      if (!next) return setPlaying(false);
+      setPulse(
+        next.step === LAST_STEP && next.input.stage > 0
+          ? { id: Date.now(), stage: next.input.stage }
+          : null,
+      );
+      setState(next);
+    }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, state.step, state.input.stage, state.view.speed]);
   useEffect(() => {
-    if (state.step === MOE_STEP_COUNT - 1) setPlaying(false);
-  }, [state.step]);
+    if (moeAutoplayDone(state)) setPlaying(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.step, state.input.stage]);
 
   useEffect(() => {
     const pause = () => {
@@ -80,6 +117,7 @@ export default function MoELab() {
     const restore = () => {
       const next = restoreMoEState(window.location.hash);
       setPlaying(false);
+      setPulse(null);
       setState(next.state);
       setRevision((value) => value + 1);
       setRecallOpen(false);
@@ -90,6 +128,7 @@ export default function MoELab() {
     const onMotion = () => {
       setReducedMotion(media.matches);
       setPlaying(false);
+      setPulse(null);
     };
     document.addEventListener('visibilitychange', pause);
     window.addEventListener('hashchange', restore);
@@ -178,7 +217,17 @@ export default function MoELab() {
         <MoEInputs state={state} onChange={edit} result={result} />
         <div className="lesson-columns moe-columns">
           <div className="diagram-panel">
-            <MoEDiagram state={state} result={result} />
+            {state.step === LAST_STEP ? (
+              <ExpertParallel
+                state={state}
+                result={result}
+                pulse={pulse}
+                reducedMotion={reducedMotion}
+                onStage={moveStage}
+              />
+            ) : (
+              <MoEDiagram state={state} result={result} />
+            )}
           </div>
           <div className="lesson-reading">
             <div className="lesson-reading-top">
@@ -253,6 +302,7 @@ export default function MoELab() {
               className="lesson-text-button"
               onClick={() => {
                 setPlaying(false);
+                setPulse(null);
                 setState({ ...initialMoEState(), view: state.view });
                 setRevision((value) => value + 1);
                 setNotice(T('已恢复默认示例。'));

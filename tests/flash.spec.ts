@@ -126,7 +126,7 @@ test('分享恢复全部参数，坏链接回退，待执行预测不进入链�
   state.step = 3;
   state.seed = 123;
   state.config = { blockSize: 3, causal: false };
-  state.input = { preset: 'mixed', query: 1, keyDelta: -1, block: 1 };
+  state.input = { preset: 'mixed', query: 1, keyDelta: -1, block: 1, lane: 'tiled', stage: 2 };
   state.view = { explanations: false, speed: 2 };
   await page.goto('/flash-attention' + serializeFlashState(state));
   await expect(page.locator('.lesson-progress')).toHaveText('4 / 6');
@@ -216,4 +216,113 @@ test('播放、暂停、编辑和外部恢复清除旧预测，触摸与减少�
   await page.getByRole('button', { name: '查看参考解释', exact: true }).click();
   await expect(page.locator('.recall-answer')).toContainText('exp(m − m′)');
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+});
+
+test('第 6 步芯片图：朴素调度逐遍累计 S/P 往返，分块只在片上累积，链接与改块大小一致', async ({
+  page,
+}, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/flash-attention');
+  await scene(page, 5).click();
+  const chip = page.locator('.flash-chip');
+  const stage = chip.locator('.circuit-counter');
+  const status = chip.locator('.circuit-status');
+  const readout = page.getByRole('table', { name: '芯片图计数', exact: true }).locator('td');
+  const next = chip.getByRole('button', { name: '下一阶段 ▶', exact: true });
+  await expect(stage).toHaveText('阶段 0 / 3 · 开始前');
+  for (const [moved, held] of [
+    ['16 个元素 · 64 B', 'S'],
+    ['48 个元素 · 192 B', 'S、P'],
+    ['64 个元素 · 256 B', 'S、P'],
+  ]) {
+    await next.click();
+    await expect(readout.nth(0)).toHaveText(moved);
+    await expect(readout.nth(1)).toHaveText(held);
+  }
+  await expect(status).toContainText('S、P 一共往返 64 个元素，按每元素 4 B 计为 256 B');
+  await expect(next).toBeDisabled();
+  // The animated count ends where the ledger in the reading column does.
+  const ledger = page.getByRole('table', { name: '中间存储与 I O 账本', exact: true });
+  await expect(ledger.locator('tbody tr').nth(2).locator('td')).toHaveText(['256 B', '0 B']);
+
+  await chip.getByRole('button', { name: '逐行分块：只在片上累积', exact: true }).click();
+  await expect(stage).toHaveText('阶段 0 / 3 · 开始前');
+  await next.click();
+  await next.click();
+  await expect(status).toContainText('最大值从 1 升到 3，旧的 l、a 先乘 α = 0.1353');
+  await expect(readout.nth(2)).toHaveText('m = 3 · l = 1.553 · a = [-0.214, 3.639]');
+  await next.click();
+  await expect(status).toContainText('把 a / l = [-0.138, 2.343] 写回 HBM，成为 O 的第 t3 行');
+  await expect(readout.nth(0)).toHaveText('0 个元素 · 0 B');
+  await expect(readout.nth(1)).toHaveText('不写回');
+
+  // Query t0 under the causal mask: the second tile is wholly masked and leaves the state alone.
+  await page.getByRole('button', { name: 't0', exact: true }).click();
+  await expect(status).toContainText('把 a / l = [1, 0] 写回 HBM，成为 O 的第 t0 行');
+  await chip.getByRole('button', { name: '◀ 上一阶段', exact: true }).click();
+  await expect(status).toContainText(
+    '这块全被因果 Mask 屏蔽，m、l、a 保持不变。现在 m = 0，l = 1。',
+  );
+  await expect(page.locator('.flash-panel')).not.toContainText('NaN');
+  await page.screenshot({
+    path: `test-results/${testInfo.project.name}-flash-chip.png`,
+    fullPage: true,
+    scale: 'css',
+  });
+
+  // A new block size changes the schedule, so the diagram starts it again.
+  await size(page, 1).click();
+  await expect(stage).toHaveText('阶段 0 / 5 · 开始前');
+  await expect(chip.getByRole('button', { name: '⟲ 本步从头', exact: true })).toBeDisabled();
+
+  const shared = initialFlashState();
+  shared.step = 5;
+  shared.config.blockSize = 3;
+  shared.input = { ...shared.input, lane: 'tiled', stage: 2 };
+  await page.goto('/flash-attention' + serializeFlashState(shared));
+  await expect(stage).toHaveText('阶段 2 / 3 · 块 2');
+  await expect(status).toContainText('读入 K、V 的 1 行（t3）');
+  await page.goto(
+    '/flash-attention#flash=' +
+      encodeURIComponent(JSON.stringify({ ...shared, input: { ...shared.input, stage: 4 } })),
+  );
+  await expect(page.getByRole('status').first()).toContainText('分享链接无效');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('自动播放到第 6 步后先走朴素调度，再走逐行分块，最后自动停下', async ({ page }) => {
+  const state = initialFlashState();
+  state.step = 4;
+  state.view.speed = 2;
+  await page.goto('/flash-attention' + serializeFlashState(state));
+  await page.clock.install();
+  await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
+  await page.clock.fastForward(4100);
+  await expect(page.locator('.lesson-progress')).toHaveText('6 / 6');
+  const stage = page.locator('.flash-chip .circuit-counter');
+  await expect(stage).toHaveText('阶段 0 / 3 · 开始前');
+  for (const text of [
+    '阶段 1 / 3 · 第 1 遍',
+    '阶段 2 / 3 · 第 2 遍',
+    '阶段 3 / 3 · 第 3 遍',
+    '阶段 0 / 3 · 开始前',
+    '阶段 1 / 3 · 块 1',
+    '阶段 2 / 3 · 块 2',
+    '阶段 3 / 3 · 写回 O',
+  ]) {
+    await page.clock.fastForward(1400);
+    await expect(stage).toHaveText(text);
+  }
+  await expect(
+    page.getByRole('button', { name: '逐行分块：只在片上累积', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '播放自动逐步', exact: true })).toBeVisible();
+  await page.clock.fastForward(3000);
+  await expect(stage).toHaveText('阶段 3 / 3 · 写回 O');
+  // Playing again from the very end starts the lesson over.
+  await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
+  await expect(page.locator('.lesson-progress')).toHaveText('1 / 6');
+  await page.getByRole('button', { name: '暂停自动逐步', exact: true }).click();
 });

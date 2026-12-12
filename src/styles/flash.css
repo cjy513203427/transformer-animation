@@ -157,6 +157,155 @@
   gap: 14px;
   margin-top: 12px;
 }
+/* 第 6 步芯片图：在 circuit.css 的电路屏上画 GPU 封装、两个 HBM 堆栈与金色芯片 */
+.flash-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.flash-chip-hbm-side {
+  fill: #1f4470;
+  stroke: #0c1624;
+  stroke-width: 0.5;
+}
+.flash-chip-hbm-side-right {
+  fill: #183759;
+}
+.flash-chip-hbm-layer {
+  fill: none;
+  stroke: rgba(12, 22, 36, 0.7);
+  stroke-width: 0.8;
+}
+.flash-chip-die-side {
+  fill: #a87a26;
+  stroke: #f3d27e;
+  stroke-width: 0.4;
+}
+.flash-chip-die-side-right {
+  fill: #8a6420;
+}
+.flash-chip-busy .circuit-die {
+  fill: #f0c24f;
+  stroke: #fff6d6;
+  stroke-width: 1.4;
+}
+.flash-chip-bank {
+  fill: #b8862f;
+  stroke: #f3d27e;
+  stroke-width: 0.4;
+}
+.flash-chip-bank-on {
+  fill: #fff1c2;
+  stroke: #ffffff;
+}
+.flash-chip-die-text {
+  fill: #2a1a03;
+  font:
+    700 11px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+}
+.flash-chip-link {
+  fill: none;
+  stroke: #35587c;
+  stroke-width: 1.2;
+}
+.flash-chip-link-used.flash-chip-link-in {
+  stroke: #6fd3e8;
+  stroke-width: 1.8;
+}
+.flash-chip-link-used.flash-chip-link-out {
+  stroke: #f0c24f;
+  stroke-width: 1.8;
+}
+.flash-chip-link-used.flash-chip-link-mid {
+  stroke: #ff9a6b;
+  stroke-width: 1.8;
+  stroke-dasharray: 4 2;
+}
+.flash-chip-cell {
+  stroke: #0c1624;
+  stroke-width: 0.5;
+}
+.flash-chip-cell-in {
+  fill: #57c4d8;
+}
+.flash-chip-cell-out {
+  fill: #e9b949;
+}
+.flash-chip-cell-mid {
+  fill: #ff8f5e;
+}
+.flash-chip-cell.flash-chip-cell-empty {
+  fill: rgba(12, 22, 36, 0.35);
+  stroke: #7d9bbb;
+  stroke-width: 0.6;
+  stroke-dasharray: 1.5 1.5;
+}
+.flash-chip-cell-masked {
+  fill-opacity: 0.4;
+}
+.flash-chip-cell.flash-chip-cell-active {
+  stroke: #ffffff;
+  stroke-width: 1.1;
+  stroke-dasharray: none;
+}
+.flash-chip-name {
+  fill: #f1f5fa;
+  font:
+    700 11px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+}
+.flash-chip-absent {
+  fill: #ffc2a8;
+  font: 600 10.5px var(--font-sans, 'Noto Sans SC', sans-serif);
+  paint-order: stroke;
+  stroke: #0c1624;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.flash-chip-callout-title {
+  fill: #f1f5fa;
+  font-weight: 600;
+}
+.circuit-packet.flash-packet-in rect {
+  fill: #7fe3f2;
+}
+.circuit-packet.flash-packet-out rect {
+  fill: #f0c24f;
+}
+.circuit-packet.flash-packet-mid rect {
+  fill: #ff9a6b;
+}
+.flash-chip-readout {
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.flash-chip-readout th {
+  padding: 2px 12px 2px 0;
+  font-weight: 500;
+  text-align: left;
+  color: #9db1c7;
+}
+.flash-chip-readout td {
+  padding: 2px 0;
+  color: #eef5fb;
+  overflow-wrap: anywhere;
+}
+.flash-swatch-in {
+  background: #57c4d8;
+}
+.flash-swatch-out {
+  background: #e9b949;
+}
+.flash-swatch-mid {
+  background: #ff8f5e;
+}
+.flash-swatch-empty {
+  border: 1.5px dashed #7d9bbb;
+}
 @media (max-width: 900px) {
   .flash-columns {
     grid-template-columns: 1fr;

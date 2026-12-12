@@ -6,6 +6,7 @@ import { inferenceSteps } from '../inference';
 import { kvSteps } from '../kv';
 import { moeSteps } from '../moe';
 import { flashSteps } from '../flash';
+import { syncSteps } from '../collective';
 import { crossSteps } from '../cross';
 import { backwardSteps } from '../backward';
 import normalization from '../p1/normalization';
@@ -35,6 +36,7 @@ describe('公式的就地符号说明', () => {
     kvSteps,
     moeSteps,
     flashSteps,
+    syncSteps,
     crossSteps,
     backwardSteps,
     ...[normalization, ffn, lora, quantization, decoding, preference, memory, ssm, optimizer, context, scaling].map(
@@ -74,5 +76,7 @@ describe('公式的就地符号说明', () => {
     expect(meanings(memory.steps[3].symbols)).toContain('外积');
     expect(meanings(kvSteps[0].symbols)).toContain('批大小');
     expect(meanings(flashSteps[1].symbols)).toContain('块最多包含的行数');
+    expect(meanings(syncSteps[1].symbols)).toContain('梯度的元素个数');
+    expect(meanings(syncSteps[4].symbols)).toContain('跨机链路比机内链路慢的倍数');
   });
 });

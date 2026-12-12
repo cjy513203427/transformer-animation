@@ -4,6 +4,8 @@ import {
   computeFlash,
   flashLedger,
   makeFlashInputs,
+  memorySchedule,
+  memoryStageCount,
   onlineAttention,
   traceOnlineRow,
   type FlashOptions,
@@ -231,5 +233,70 @@ describe('可复现输入与教学存储账本', () => {
     expect(large.tiledScratchElements).toBe(29);
     expect(flashLedger(4, 2, 2, 2, true).validPairs).toBe(10);
     expect(flashLedger(4, 2, 2, 2, true).pairCount).toBe(16);
+  });
+});
+
+describe('第 6 步芯片图的两条教学调度', () => {
+  const run = (blockSize: 1 | 2 | 3 | 4, causal: boolean) =>
+    computeFlash({
+      seed: 42,
+      config: { causal, blockSize },
+      input: { preset: 'rising', query: 3, keyDelta: 0, block: 0 },
+    });
+
+  it('朴素调度：S、P 各写一次、读一次，累计正好等于账本的 4T²', () => {
+    for (const causal of [true, false]) {
+      const result = run(2, causal);
+      const stages = memorySchedule('naive', result.rows, 3, 2, 2);
+      expect(stages).toHaveLength(memoryStageCount('naive', 2));
+      expect(stages.map((s) => s.intermediateTransfers)).toEqual([0, 16, 48, 64]);
+      expect(stages.at(-1)!.intermediateTransfers).toBe(result.ledger.naiveIntermediateTransfers);
+      expect(stages.map((s) => s.stored)).toEqual([[], ['S'], ['S', 'P'], ['S', 'P']]);
+      expect(stages.at(-1)!.outputRows).toEqual([0, 1, 2, 3]);
+      // Every S/P element that is written is read back exactly once.
+      for (const tensor of ['S', 'P'] as const) {
+        const moved = stages.flatMap((s) => s.moves).filter((m) => m.tensor === tensor);
+        expect(moved.map((m) => [m.direction, m.elements])).toEqual([
+          ['write', 16],
+          ['read', 16],
+        ]);
+      }
+    }
+  });
+
+  it('逐行分块：每个 K/V 行按顺序读一次，S、P 从不进出 HBM，最后只写回这一行 O', () => {
+    for (const causal of [true, false])
+      for (const blockSize of [1, 2, 3, 4] as const)
+        for (const query of [0, 1, 2, 3]) {
+          const result = run(blockSize, causal);
+          const stages = memorySchedule('tiled', result.rows, query, 2, 2);
+          expect(stages).toHaveLength(memoryStageCount('tiled', blockSize));
+          expect(stages.every((s) => s.intermediateTransfers === 0 && !s.stored.length)).toBe(true);
+          const moves = stages.flatMap((s) => s.moves);
+          expect(moves.some((m) => m.tensor === 'S' || m.tensor === 'P')).toBe(false);
+          for (const tensor of ['K', 'V'] as const)
+            expect(moves.filter((m) => m.tensor === tensor).flatMap((m) => m.rows)).toEqual([
+              0, 1, 2, 3,
+            ]);
+          expect(moves.filter((m) => m.tensor === 'Q')).toEqual([
+            { tensor: 'Q', direction: 'read', rows: [query], elements: 2 },
+          ]);
+          expect(stages.at(-1)!.moves).toEqual([
+            { tensor: 'O', direction: 'write', rows: [query], elements: 2 },
+          ]);
+          // The on-chip state after the last tile is the row the full computation gives.
+          const last = stages.at(-1)!.block!;
+          last.output.forEach((value, d) =>
+            expect(Math.abs(value - result.reference.output[query][d])).toBeLessThan(TOL),
+          );
+          expect(stages.slice(1, -1).map((s) => s.block)).toEqual(result.rows[query]);
+        }
+  });
+
+  it('阶段数只由调度和块大小决定，越界的 Query 被拒绝', () => {
+    expect([1, 2, 3, 4].map((b) => memoryStageCount('tiled', b))).toEqual([6, 4, 4, 3]);
+    expect(memoryStageCount('naive', 3)).toBe(4);
+    expect(() => memoryStageCount('tiled', 0)).toThrow();
+    expect(() => memorySchedule('tiled', run(2, true).rows, 4, 2, 2)).toThrow();
   });
 });

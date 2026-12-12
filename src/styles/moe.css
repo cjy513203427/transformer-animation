@@ -96,11 +96,6 @@
 .moe-return {
   stroke-dasharray: 5 3;
 }
-.moe-arrow-head {
-  fill: none;
-  stroke: #9e3c28;
-  stroke-width: 2.6;
-}
 .moe-readout {
   display: flex;
   flex-direction: column;
@@ -120,8 +115,7 @@
 .moe-readout span {
   color: #766d61;
 }
-.moe-load-diagram,
-.moe-parallel-diagram {
+.moe-load-diagram {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -163,25 +157,6 @@
   display: block;
   height: 100%;
   background: #b86852;
-}
-.moe-device {
-  fill: #fbf8f2;
-  stroke: #c9beac;
-  stroke-width: 1.4;
-}
-.moe-device-title {
-  fill: #1e1b18;
-  font:
-    600 13px var(--font-sans, 'Noto Sans SC', sans-serif);
-}
-.moe-packet-list {
-  margin: 0;
-  padding-left: 1.3em;
-  display: grid;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1.9;
-  color: #766d61;
 }
 .moe-fields {
   display: grid;
@@ -252,6 +227,192 @@
   font-size: 12px;
   line-height: 1.9;
   color: #766d61;
+}
+/*
+ * 第 6 步专家并行图：深色电路屏（circuit.css）上的两台设备。
+ * 青色 = 输入 x，橙色 = 专家输出 E(x)，绿色 = 合并后的 y，金色块 = 专家；
+ * 实线 / 点线区分跨设备与本地交接，标签写明数据名称，不只靠颜色。
+ */
+.moe-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.moe-chip-tile-side {
+  fill: #183759;
+  stroke: #0c1624;
+  stroke-width: 0.4;
+}
+.moe-chip-tile-side-right {
+  fill: #12294a;
+}
+.moe-chip-tile-top {
+  stroke: #0c1624;
+  stroke-width: 0.6;
+}
+.moe-chip-tile-x .moe-chip-tile-top {
+  fill: #57c4d8;
+}
+.moe-chip-tile-y .moe-chip-tile-top {
+  fill: rgba(12, 22, 36, 0.35);
+  stroke: #7d9bbb;
+  stroke-dasharray: 1.5 1.5;
+}
+.moe-chip-tile-y.moe-chip-tile-partial .moe-chip-tile-top {
+  fill: rgba(255, 154, 107, 0.3);
+  stroke: #ff9a6b;
+  stroke-dasharray: 3 1.5;
+}
+.moe-chip-tile-y.moe-chip-tile-full .moe-chip-tile-top {
+  fill: #8fd694;
+  stroke: #0c1624;
+  stroke-dasharray: none;
+}
+.moe-chip-traced .moe-chip-tile-top {
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.moe-chip-tile-y.moe-chip-traced .moe-chip-tile-top {
+  stroke: #ffffff;
+}
+.moe-chip-block-side {
+  fill: #a87a26;
+  stroke: #f3d27e;
+  stroke-width: 0.4;
+}
+.moe-chip-block-side-right {
+  fill: #8a6420;
+}
+.moe-chip-busy .circuit-die {
+  fill: #f0c24f;
+  stroke: #fff6d6;
+  stroke-width: 1.4;
+}
+.moe-chip-idle {
+  opacity: 0.45;
+}
+.moe-chip-shared .circuit-die {
+  stroke: #fff6d6;
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.moe-chip-name {
+  fill: #f1f5fa;
+  font:
+    700 10.5px 'IBM Plex Mono',
+    Consolas,
+    monospace;
+}
+.moe-chip-tile-x .moe-chip-name,
+.moe-chip-tile-full .moe-chip-name,
+.moe-chip-name.moe-chip-name-dark {
+  fill: #10161e;
+}
+.moe-chip-route {
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linejoin: round;
+}
+.moe-chip-route-planned {
+  stroke: #b9c8d8;
+  stroke-width: 1.3;
+  stroke-dasharray: 4 3;
+  opacity: 0.75;
+}
+.moe-chip-route-x {
+  stroke: #6fd3e8;
+}
+.moe-chip-route-out {
+  stroke: #ff9a6b;
+}
+.moe-chip-route.moe-chip-route-local {
+  stroke-dasharray: 1.4 3;
+  stroke-linecap: round;
+}
+.moe-chip-route.moe-chip-route-traced {
+  stroke-width: 2.8;
+}
+.moe-chip-route-planned.moe-chip-route-traced {
+  opacity: 1;
+}
+.moe-chip-callout-title {
+  fill: #f1f5fa;
+  font-weight: 600;
+}
+.circuit-tag.moe-tag-route rect {
+  stroke: #9db1c7;
+}
+.circuit-tag.moe-tag-x rect {
+  stroke: #6fd3e8;
+}
+.circuit-tag.moe-tag-out rect {
+  stroke: #ff9a6b;
+}
+.circuit-tag.moe-tag-idle rect {
+  stroke: #6b7f95;
+  stroke-dasharray: 2 2;
+}
+.circuit-tag.moe-tag-idle text {
+  fill: #9db1c7;
+}
+.circuit-packet.moe-packet-x rect {
+  fill: #7fe3f2;
+}
+.circuit-packet.moe-packet-out rect {
+  fill: #ff9a6b;
+}
+.circuit-packet.moe-packet-traced rect {
+  stroke: #ffffff;
+  stroke-width: 1.6;
+}
+.moe-chip-readout {
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.moe-chip-readout th {
+  padding: 2px 12px 2px 0;
+  font-weight: 500;
+  text-align: left;
+  color: #9db1c7;
+}
+.moe-chip-readout thead th {
+  color: #dce6f2;
+}
+.moe-chip-readout td {
+  padding: 2px 12px 2px 0;
+  color: #eef5fb;
+  font-family: 'IBM Plex Mono', Consolas, monospace;
+  white-space: nowrap;
+}
+.moe-chip-trace {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: #ffe2a8;
+  overflow-wrap: anywhere;
+}
+.moe-swatch-x {
+  background: #57c4d8;
+}
+.moe-swatch-expert {
+  background: #d9a441;
+}
+.moe-swatch-shared {
+  outline: 1px dashed #5c4a1f;
+  outline-offset: -3px;
+}
+.moe-swatch-out {
+  background: #ff9a6b;
+}
+.moe-swatch-y {
+  background: #8fd694;
+}
+.circuit-line.moe-line-remote {
+  border-top-color: #6fd3e8;
+}
+.circuit-line.moe-line-local {
+  border-top: 2px dotted #6fd3e8;
 }
 @media (max-width: 900px) {
   .moe-columns {

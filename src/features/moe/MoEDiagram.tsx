@@ -223,122 +223,7 @@ function LoadDiagram({ state, result }: { state: MoEState; result: Result }) {
   );
 }
 
-function ParallelDiagram({ state, result }: { state: MoEState; result: Result }) {
-  const split = state.config.topology === 'split';
-  const remote = result.packets.filter((packet) => packet.remote);
-  const destinations = [0, 1].map((device) =>
-    remote.filter((packet) => packet.homeDevice === device),
-  );
-  const devices = split ? [0, 1] : [0];
-  return (
-    <div className="moe-parallel-diagram">
-      <svg
-        className="moe-svg"
-        viewBox={`0 0 440 ${split ? 290 : 190}`}
-        role="img"
-        aria-label={
-          split
-            ? T(
-                '两个设备直接交换激活，远端分配 {#0} 次，总有效载荷 {#1} 字节',
-                result.traffic.remoteAssignments,
-                result.traffic.totalBytes,
-              )
-            : T('全部 token 和专家位于设备 0，跨设备通信为 0 字节')
-        }
-      >
-        <title>{T('专家权重驻留在各自设备，只交换 token 激活与专家输出')}</title>
-        {devices.map((device) => {
-          const x = split ? 8 + device * 222 : 44;
-          const width = split ? 202 : 352;
-          const residentTokens = tokens.filter((token) => !split || token % 2 === device);
-          const residentExperts = experts.filter(
-            (expert) => !split || Math.floor(expert / 2) === device,
-          );
-          return (
-            <g key={device}>
-              <rect className="moe-device" x={x} y="18" width={width} height="145" rx="5" />
-              <text className="moe-device-title" x={x + 14} y="43">
-                {Tx('设备 {#0}', device)}
-              </text>
-              <FitText className="moe-svg-label" x={x + 14} y="68" width={width - 28} maxLines={1}>
-                {T('原 token：{#0}', residentTokens.map((token) => `t${token}`).join(T('、')))}
-              </FitText>
-              <FitText className="moe-svg-label" x={x + 14} y="94" width={width - 28} maxLines={1}>
-                {T('驻留专家：{#0}', residentExperts.map((expert) => `E${expert}`).join(T('、')))}
-              </FitText>
-              <FitText className="moe-svg-label" x={x + 14} y="124" width={width - 28} maxLines={1}>
-                {T(
-                  '本地完成：{#0} 次',
-                  result.packets.filter((packet) => packet.homeDevice === device && !packet.remote)
-                    .length,
-                )}
-              </FitText>
-              <FitText className="moe-svg-label" x={x + 14} y="148" width={width - 28} maxLines={1}>
-                {T('返回后按原 token 合并')}
-              </FitText>
-            </g>
-          );
-        })}
-        {split && (
-          <>
-            <path className="moe-wire moe-wire-on" d="M70 164 V190 H370 V164" />
-            <path className="moe-arrow-head" d="M365 172 L370 164 L375 172" />
-            <text className="moe-svg-label" x="220" y="211" textAnchor="middle">
-              {Tx(
-                '0 → 1：{#0} 份输入 + {#1} 份返回',
-                destinations[0].length,
-                destinations[1].length,
-              )}
-            </text>
-            <path className="moe-wire moe-wire-on" d="M370 166 V238 H70 V166" />
-            <path className="moe-arrow-head" d="M65 174 L70 166 L75 174" />
-            <text className="moe-svg-label" x="220" y="259" textAnchor="middle">
-              {Tx(
-                '1 → 0：{#0} 份输入 + {#1} 份返回',
-                destinations[1].length,
-                destinations[0].length,
-              )}
-            </text>
-            <text className="moe-svg-label" x="220" y="284" textAnchor="middle">
-              {T('直接设备间交换，无中央节点')}
-            </text>
-          </>
-        )}
-      </svg>
-      <div className="moe-readout">
-        <strong>
-          Dispatch {result.traffic.dispatchBytes} B + Return {result.traffic.returnBytes} B ={' '}
-          {result.traffic.totalBytes} B
-        </strong>
-        <span>
-          {Tx(
-            '只算远端 D = {#0} 维向量，float32 每个数 4 B；每份输入与返回各 {#1} B。',
-            D_MODEL,
-            D_MODEL * 4,
-          )}
-        </span>
-      </div>
-      {split && (
-        <ul className="moe-packet-list" aria-label={T('跨设备激活包')}>
-          {remote.map((packet) => (
-            <li key={`${packet.token}-${packet.expert}`}>
-              {Tx(
-                't{#0}：设备 {#1} → E{#2}（设备 {#3}）→ 原设备 {#4}',
-                packet.token,
-                packet.homeDevice,
-                packet.expert,
-                packet.expertDevice,
-                packet.homeDevice,
-              )}
-            </li>
-          ))}
-          {remote.length === 0 && <li>{T('本配置没有远端分配。')}</li>}
-        </ul>
-      )}
-    </div>
-  );
-}
-
+/** Steps 1–5; step 6 draws the expert-parallel circuit diagram (ExpertParallel.tsx). */
 export function MoEDiagram({ state, result }: { state: MoEState; result: Result }) {
   const token = state.input.token;
   const titles = [
@@ -347,7 +232,6 @@ export function MoEDiagram({ state, result }: { state: MoEState; result: Result 
     T('不同专家，各自完成 FFN'),
     T('带着 token 身份返回并加权合并'),
     T('负载取决于路由，参数仍需存储'),
-    T('专家驻留设备，激活直接往返'),
   ];
   return (
     <div className="moe-diagram-panel">
@@ -358,10 +242,8 @@ export function MoEDiagram({ state, result }: { state: MoEState; result: Result 
         <RouterDiagram state={state} result={result} />
       ) : state.step < 4 ? (
         <RoutingDiagram state={state} result={result} />
-      ) : state.step === 4 ? (
-        <LoadDiagram state={state} result={result} />
       ) : (
-        <ParallelDiagram state={state} result={result} />
+        <LoadDiagram state={state} result={result} />
       )}
       {state.step < 4 && (
         <div className="moe-readout">

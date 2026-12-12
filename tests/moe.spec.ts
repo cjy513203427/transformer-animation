@@ -167,3 +167,139 @@ test('预测控件暂停播放，恢复预设与外部链接不会残留旧核�
   await expect(page.locator('.exp-experiment [role="status"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '验证预测并执行 →' })).toBeDisabled();
 });
+
+test('第 6 步专家并行图逐阶段核对数据流、字节与按 token 合并', async ({ page }, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const state = initialMoEState();
+  state.step = 5;
+  await page.goto('/moe' + serializeMoEState(state));
+  await expect(page.locator('.lesson-progress')).toHaveText('6 / 6');
+  const chip = page.locator('.moe-chip');
+  const counter = chip.locator('.circuit-counter');
+  const status = chip.locator('.circuit-status');
+  const trace = chip.locator('.moe-chip-trace');
+  const rows = page.getByRole('table', { name: '专家并行图计数' }).locator('tbody tr');
+  const next = page.getByRole('button', { name: '下一阶段 ▶', exact: true });
+  await expect(counter).toHaveText('阶段 0 / 4 · 路由结果');
+  await expect(status).toContainText('要执行的 8 个分支里，4 个要跨设备。');
+  await expect(trace).toHaveText('追踪 t0：E0（g = 0.688，设备 0）、E1（g = 0.312，设备 0）。');
+  await expect(rows.nth(3).locator('td')).toHaveText(['0 B', '0 B']);
+
+  await next.click();
+  await expect(counter).toHaveText('阶段 1 / 4 · 分发 Dispatch');
+  await expect(status).toContainText('4 份跨设备，每份 8 B，共 32 B；4 份在本地交接，不经链路。');
+  await expect(rows.nth(0).locator('td')).toHaveText(['2 份 · 16 B', '0 份 · 0 B']);
+  await expect(rows.nth(1).locator('td')).toHaveText(['2 份 · 16 B', '0 份 · 0 B']);
+  await expect(rows.nth(2).locator('td')).toHaveText(['4 份 · 0 B', '0 份 · 0 B']);
+  await expect(rows.nth(3).locator('td')).toHaveText(['32 B', '0 B']);
+  await next.click();
+  await expect(counter).toHaveText('阶段 2 / 4 · 专家计算');
+  await expect(status).toContainText('两台设备同时计算，链路上没有数据。');
+  await next.click();
+  await expect(counter).toHaveText('阶段 3 / 4 · 返回 Return');
+  await expect(rows.nth(0).locator('td')).toHaveText(['2 份 · 16 B', '2 份 · 16 B']);
+  await expect(rows.nth(3).locator('td')).toHaveText(['32 B', '32 B']);
+  await next.click();
+  await expect(counter).toHaveText('阶段 4 / 4 · 合并 Combine');
+  await expect(next).toBeDisabled();
+  // The diagram's link total is the same number as the step's traffic ledger.
+  await expect(status).toContainText('链路合计：Dispatch 32 B + Return 32 B = 64 B。');
+  await expect(page.getByLabel('跨设备通信账本', { exact: true })).toContainText('64 B');
+  await expect(trace).toHaveText('追踪 t0：y0 = 0.688·E0(x0) + 0.312·E1(x0) = [0.991, 0.605]。');
+  await page.screenshot({
+    path: 'test-results/' + testInfo.project.name + '-moe-chip.png',
+    fullPage: true,
+    scale: 'css',
+  });
+
+  await page.getByRole('button', { name: '◀ 上一阶段', exact: true }).click();
+  await expect(counter).toHaveText('阶段 3 / 4 · 返回 Return');
+  await page.getByRole('button', { name: '⟲ 本步从头', exact: true }).click();
+  await expect(counter).toHaveText('阶段 0 / 4 · 路由结果');
+  await expect(page.getByRole('button', { name: '◀ 上一阶段', exact: true })).toBeDisabled();
+
+  await page.getByRole('button', { name: '单设备', exact: true }).click();
+  await expect(chip.getByText('单设备：所有分支都在本地', { exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  await next.click();
+  await expect(rows.nth(0).locator('td')).toHaveText(['8 份 · 0 B', '0 份 · 0 B']);
+  await expect(rows.nth(1).locator('td')).toHaveText(['0 B', '0 B']);
+  await expect(status).toContainText('8 份都在设备 0 内交接，链路 0 B。');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('第 6 步容量丢弃与共享专家：被丢弃的分支不发送，全丢弃时输出为 0', async ({ page }) => {
+  const state = initialMoEState();
+  state.step = 5;
+  state.config = { ...state.config, sharedExpert: true, capacity: 2 };
+  state.input.preset = 'concentrated';
+  state.input.token = 1;
+  await page.goto('/moe' + serializeMoEState(state));
+  const chip = page.locator('.moe-chip');
+  const status = chip.locator('.circuit-status');
+  const rows = page.getByRole('table', { name: '专家并行图计数' }).locator('tbody tr');
+  const next = page.getByRole('button', { name: '下一阶段 ▶', exact: true });
+  await expect(status).toContainText('另有 4 个分支超出容量被丢弃，不会发送。');
+  await expect(chip.locator('.circuit-legend')).toContainText('×E：超出容量被丢弃的分支，不发送');
+  await expect(chip.locator('.circuit-legend')).toContainText(
+    '虚线框 S：共享专家，每台设备各一份，处理本地 token',
+  );
+  await next.click();
+  await next.click();
+  await expect(status).toContainText('E2、E3 空闲。');
+  await expect(status).toContainText('本例在每台设备上各放一份共享专家的权重');
+  await next.click();
+  await next.click();
+  await expect(rows.nth(3).locator('td')).toHaveText(['16 B', '16 B']);
+  await expect(chip.locator('.moe-chip-trace')).toHaveText(
+    /^追踪 t1：y1 = [\d.]+·E0\(x1\) \+ [\d.]+·E1\(x1\) \+ S\(x1\) = \[/,
+  );
+
+  state.config = { ...state.config, sharedExpert: false, capacity: 1 };
+  state.input.preset = 'balanced';
+  state.input.stage = 4;
+  await page.goto('/moe' + serializeMoEState(state));
+  await expect(chip.locator('.moe-chip-trace')).toHaveText(
+    '追踪 t1：y1 = [0, 0]：所有分支都被丢弃，这一层 MoE 对 t1 的输出为 0。',
+  );
+});
+
+test('第 6 步的阶段写入分享链接；越界阶段的链接报错', async ({ page }) => {
+  const state = initialMoEState();
+  state.step = 5;
+  state.input.stage = 3;
+  await page.goto('/moe' + serializeMoEState(state));
+  await expect(page.locator('.moe-chip .circuit-counter')).toHaveText('阶段 3 / 4 · 返回 Return');
+  // serializeMoEState refuses an out-of-range stage, so edit a valid link by hand.
+  const link = JSON.parse(decodeURIComponent(serializeMoEState(state).slice('#moe='.length)));
+  link.input.stage = 5;
+  await page.goto('/moe#moe=' + encodeURIComponent(JSON.stringify(link)));
+  await expect(page.getByRole('status').first()).toContainText('分享链接无效');
+  await expect(page.locator('.lesson-progress')).toHaveText('1 / 6');
+});
+
+test('自动播放进入第 6 步后逐阶段运行到合并并停下，再按播放从头开始', async ({ page }) => {
+  const state = initialMoEState();
+  state.step = 4;
+  state.view.speed = 2;
+  await page.goto('/moe' + serializeMoEState(state));
+  await page.clock.install();
+  await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
+  await page.clock.fastForward(4100);
+  await expect(page.locator('.lesson-progress')).toHaveText('6 / 6');
+  const counter = page.locator('.moe-chip .circuit-counter');
+  await expect(counter).toHaveText('阶段 0 / 4 · 路由结果');
+  for (const [i, name] of ['分发 Dispatch', '专家计算', '返回 Return', '合并 Combine'].entries()) {
+    await page.clock.fastForward(1400);
+    await expect(counter).toHaveText(`阶段 ${i + 1} / 4 · ${name}`);
+  }
+  await expect(page.getByRole('button', { name: '播放自动逐步', exact: true })).toBeVisible();
+  await page.clock.fastForward(10000);
+  await expect(page.locator('.lesson-progress')).toHaveText('6 / 6');
+  await expect(counter).toHaveText('阶段 4 / 4 · 合并 Combine');
+  await page.getByRole('button', { name: '播放自动逐步', exact: true }).click();
+  await expect(page.locator('.lesson-progress')).toHaveText('1 / 6');
+  await page.getByRole('button', { name: '暂停自动逐步', exact: true }).click();
+});

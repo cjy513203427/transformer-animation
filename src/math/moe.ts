@@ -139,6 +139,12 @@ function validateOptions({ seed, config, input }: MoEOptions) {
     throw new Error('MoE 输入超出教学范围。');
 }
 
+/** Teaching placement: on two devices tokens alternate (t0, t2 | t1, t3) and experts go in pairs. */
+export const homeDeviceOf = (token: number, topology: MoEConfig['topology']) =>
+  topology === 'single' ? 0 : token % 2;
+export const expertDeviceOf = (expert: number, topology: MoEConfig['topology']) =>
+  topology === 'single' ? 0 : Math.floor(expert / 2);
+
 /** Dispatch by expert, enforce optional capacity, compute FFNs + optional shared expert, combine. */
 export function computeMoE(options: MoEOptions) {
   validateOptions(options);
@@ -177,8 +183,8 @@ export function computeMoE(options: MoEOptions) {
         droppedPackets.push({ token, expert, gate });
         continue;
       }
-      const homeDevice = config.topology === 'single' ? 0 : token % 2;
-      const expertDevice = config.topology === 'single' ? 0 : Math.floor(expert / 2);
+      const homeDevice = homeDeviceOf(token, config.topology);
+      const expertDevice = expertDeviceOf(expert, config.topology);
       const preactivation = matmul([x[token]], weights.w1[expert])[0];
       const hidden = preactivation.map((v) => Math.max(0, v));
       const expertOutput = matmul([hidden], weights.w2[expert])[0].map(
@@ -331,4 +337,77 @@ export function directReference(options: MoEOptions): Matrix {
     }
     return y;
   });
+}
+
+/** Step 6 diagram: the stages of one expert-parallel MoE layer, in order. */
+export const PARALLEL_STAGES = ['route', 'dispatch', 'compute', 'return', 'combine'] as const;
+export type ParallelStageName = (typeof PARALLEL_STAGES)[number];
+
+/** One executed branch's data on its way to the expert (dispatch) or back home (return). */
+export interface ParallelMessage {
+  token: number;
+  expert: number;
+  from: number;
+  to: number;
+  /** Crosses the link between the devices; a local hand-off stays in device memory. */
+  remote: boolean;
+  /** x_t on the way out, E_e(x_t) on the way back: D numbers either way. */
+  payload: number[];
+  /** Link bytes: D × ELEMENT_BYTES when remote, 0 for a local hand-off. */
+  bytes: number;
+}
+
+export interface ParallelStage {
+  name: ParallelStageName;
+  /** Messages that travel in this stage; only dispatch and return move data. */
+  messages: ParallelMessage[];
+  /** Link bytes once this stage has run, counted from the start of the layer. */
+  dispatchBytes: number;
+  returnBytes: number;
+}
+
+/**
+ * The home device adds up its tokens' returned expert outputs, weighted by the gates it kept
+ * locally, then the shared expert's output. Messages may arrive in any order: the token id each
+ * message carries, not the arrival order, decides which output row it joins.
+ */
+export function combineReturns(
+  messages: ParallelMessage[],
+  gates: number[][],
+  sharedOutputs: Matrix | null,
+): Matrix {
+  const y = Array.from({ length: TOKENS }, () => Array<number>(D_MODEL).fill(0));
+  for (const m of messages)
+    m.payload.forEach((v, d) => (y[m.token][d] += gates[m.token][m.expert] * v));
+  if (sharedOutputs) y.forEach((row, t) => row.forEach((_, d) => (row[d] += sharedOutputs[t][d])));
+  return y;
+}
+
+/**
+ * Teaching schedule of step 6: route → dispatch → compute → return → combine. Built from the
+ * executed branches only, so a branch dropped by the capacity limit never travels.
+ */
+export function parallelSchedule(result: MoEResult) {
+  const size = D_MODEL * ELEMENT_BYTES;
+  const message = (p: DispatchPacket, back: boolean): ParallelMessage => ({
+    token: p.token,
+    expert: p.expert,
+    from: back ? p.expertDevice : p.homeDevice,
+    to: back ? p.homeDevice : p.expertDevice,
+    remote: p.remote,
+    payload: back ? p.output : p.input,
+    bytes: p.remote ? size : 0,
+  });
+  const dispatch = result.packets.map((p) => message(p, false));
+  const back = result.packets.map((p) => message(p, true));
+  const sent = dispatch.reduce((sum, m) => sum + m.bytes, 0);
+  const returned = back.reduce((sum, m) => sum + m.bytes, 0);
+  const stages: ParallelStage[] = [
+    { name: 'route', messages: [], dispatchBytes: 0, returnBytes: 0 },
+    { name: 'dispatch', messages: dispatch, dispatchBytes: sent, returnBytes: 0 },
+    { name: 'compute', messages: [], dispatchBytes: sent, returnBytes: 0 },
+    { name: 'return', messages: back, dispatchBytes: sent, returnBytes: returned },
+    { name: 'combine', messages: [], dispatchBytes: sent, returnBytes: returned },
+  ];
+  return { stages, output: combineReturns(back, result.gates, result.sharedOutputs) };
 }
