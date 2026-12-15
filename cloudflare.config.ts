@@ -8,6 +8,7 @@ export default defineConfig({
     name: 'transformer-animation',
     compatibilityDate: '2026-11-05',
     assets: { notFoundHandling: 'single-page-application' },
+    domains: ['llm.jinyao-chen.com'],
     workersDev: true,
     previewUrls: false,
   },

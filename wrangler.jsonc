@@ -11,7 +11,9 @@
     "directory": "./dist",
     "not_found_handling": "single-page-application",
   },
-  // Public on <name>.<account subdomain>.workers.dev; version preview URLs stay off.
+  // Public address. Cloudflare creates the DNS record and certificate on deploy.
+  "routes": [{ "pattern": "llm.jinyao-chen.com", "custom_domain": true }],
+  // Also public on <name>.<account subdomain>.workers.dev; version preview URLs stay off.
   "workers_dev": true,
   "preview_urls": false,
 }

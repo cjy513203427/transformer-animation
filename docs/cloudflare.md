@@ -31,15 +31,17 @@ npm run deploy
 
 ## 访问范围
 
-- 公开：`workers_dev: true`，地址为 `transformer-animation.<账号子域>.workers.dev`，任何持有链接的人都可访问。
+- 正式地址：<https://llm.jinyao-chen.com>，任何人都可访问。由 `wrangler.jsonc` 的 `routes`（`custom_domain: true`）声明，部署时 Cloudflare 自动创建 DNS 记录与证书；不要在 DNS 页面手动添加 `llm` 记录。
+- 旧地址 `transformer-animation.<账号子域>.workers.dev` 仍然公开（`workers_dev: true`），内容相同，不会跳转到正式地址。
 - `preview_urls: false`：不生成版本预览 URL。
-- 没有自定义域名或路由。
 - 英文、德文页面是同一个 Worker 下的 `/en/…`、`/de/…` 路径，由 `not_found_handling: single-page-application` 回退到 `index.html`，不需要额外配置；访问范围与中文页面相同。
-- 改为私人访问时，在控制台 Worker → Settings → Domains & Routes → workers.dev 启用 Cloudflare Access；若以后添加自定义域名或预览 URL，也要分别加上相同的保护。
+- 改为私人访问时，在控制台 Worker → Settings → Domains & Routes → workers.dev 启用 Cloudflare Access，并为自定义域名加上相同的保护；若以后启用预览 URL，也要一并保护。
 
 ## 访问统计
 
-线上站点使用 Cloudflare Web Analytics（控制台 → Web Analytics，站点 `transformer-animation.cjyhobbyprojects.workers.dev`）。站点没有接入 Cloudflare 代理的自有域名，不能自动注入，因此手动加入 JS 代码：
+线上站点使用 Cloudflare Web Analytics（控制台 → Web Analytics，站点 `transformer-animation.cjyhobbyprojects.workers.dev`）。workers.dev 主机名不能自动注入，因此手动加入 JS 代码：
+
+- 这个 token 只接受上述 workers.dev 主机名的数据，`llm.jinyao-chen.com` 的访问不会计入。统计新域名需要在控制台为 `jinyao-chen.com` 设置站点，并更换 `vite.config.ts` 中的 token。
 
 - 代码与 token 写在 `vite.config.ts`。token 本来就会出现在页面源码中，不是秘密。
 - 只有 `vite build --mode deploy`（即 `npm run build:deploy`）会把脚本插入 `index.html`；`npm run dev`、`npm run build`、`npm run preview` 与 e2e 测试都不加载，避免本地访问计入统计。两种构建的 JS/CSS 资源相同。
