@@ -4,7 +4,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "transformer-animation",
   "compatibility_date": "2026-11-05",
-  // Typecheck, unit tests, then a production build with the Web Analytics beacon;
+  // Typecheck, unit tests, then a production build;
   // a failure stops the deploy.
   "build": { "command": "npm run build:deploy" },
   "assets": {
